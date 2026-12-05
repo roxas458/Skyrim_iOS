@@ -30,7 +30,7 @@ void ios_perf_sample(IOSPerfStats *s,uint64_t now,uint64_t present_ns,int failed
     }
     s->last=now;
 }
-static uint64_t clock_ns(void) {
+uint64_t ios_perf_now_ns(void) {
     struct timespec t;
     if(clock_gettime(CLOCK_MONOTONIC,&t)!=0)return 0;
     return (uint64_t)t.tv_sec*UINT64_C(1000000000)+(uint64_t)t.tv_nsec;
@@ -48,14 +48,14 @@ void ios_perf_load(const char *save_dir) {
 IOSPerfConfig ios_perf_config(void) {return config;}
 void ios_perf_reset(void) {memset(&stats,0,sizeof stats);deadline_base=0;}
 void ios_perf_present(uint64_t present_ns,int failed) {
-    uint64_t now=clock_ns();
+    uint64_t now=ios_perf_now_ns();
     if(!now)return;
     if(deadline_base && now>=deadline_base) {
         uint64_t wait=ios_perf_wait_ns(now-deadline_base,config.fps);
         struct timespec d={(time_t)(wait/1000000000),(long)(wait%1000000000)};
         while(wait && nanosleep(&d,&d)<0 && errno==EINTR){}
     }
-    now=clock_ns();if(!now)return;
+    now=ios_perf_now_ns();if(!now)return;
     deadline_base=now;
     ios_perf_sample(&stats,now,present_ns,failed);
     if(stats.count>=120) {

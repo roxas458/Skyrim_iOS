@@ -12,6 +12,7 @@ void ios_perf_load(const char *save_dir);
 IOSPerfConfig ios_perf_config(void);
 void ios_perf_present(uint64_t present_ns,int failed);
 void ios_perf_reset(void);
+uint64_t ios_perf_now_ns(void);
 #ifdef __cplusplus
 }
 #endif
