@@ -53,8 +53,9 @@ jobs:
           set -o pipefail
           sh ios/build.sh ${{ matrix.sdk }} 2>&1 | tee validation-logs/build.log
       - name: Verify executable and bundle
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           APP="$(find ios/build/${{ matrix.sdk }} -name SkyrimIOS.app -type d -print -quit)"
           test -n "$APP"
           sh ios/tools/verify_bundle.sh "$APP" "${{ matrix.sdk }}" | tee validation-logs/bundle.log
@@ -93,7 +94,7 @@ jobs:
           set -eu
           ARCHIVE="$(find ios/build/dxvk-check -name libdxvk_d3d9.a -print -quit)"
           test -n "$ARCHIVE"
-          xcrun lipo -verify_arch arm64 "$ARCHIVE"
+          xcrun lipo "$ARCHIVE" -verify_arch arm64
           xcrun lipo -info "$ARCHIVE" | tee validation-logs/architecture.log
       - name: Upload DXVK logs
         if: always()

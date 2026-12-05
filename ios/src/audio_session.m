@@ -83,7 +83,7 @@
     if(ios_audio_is_suspended()) {completion(@"Audio session unavailable");return;}
     self.completion=completion;
     SDL_SetMainReady();
-    SDL_SetHint(SDL_HINT_IOS_AUDIO_CATEGORY,"AVAudioSessionCategoryAmbient");
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY,"AVAudioSessionCategoryAmbient");
     if(!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO)!=0) {
         [self finish:[NSString stringWithFormat:@"SDL audio init: %s",SDL_GetError()]];return;
     }

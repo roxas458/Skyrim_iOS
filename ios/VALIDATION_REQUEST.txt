@@ -1,2 +1,2 @@
-0.9.0 — initial iOS validation request
-Scope: portable host tests, unsigned diagnostics for device and simulator, DXVK static compilation. No game inputs or binary publication.
+0.9.0 — validation request #2
+Fix SDL2 audio hint and lipo argument order after run 47531402936. Host tests passed; diagnostic compile and archive verification must be rerun.

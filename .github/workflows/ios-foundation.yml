@@ -37,5 +37,5 @@ jobs:
         run: |
           APP="$(find ios/build/iphoneos -name SkyrimIOS.app -type d -print -quit)"
           test -n "$APP"
-          xcrun lipo -verify_arch arm64 "$APP/SkyrimIOS"
+          xcrun lipo "$APP/SkyrimIOS" -verify_arch arm64
           plutil -lint "$APP/Info.plist"

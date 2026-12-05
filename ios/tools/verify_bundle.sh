@@ -9,7 +9,7 @@ exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
 test "$exe" = SkyrimIOS
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = 0.9.0
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = 9
-xcrun lipo -verify_arch arm64 "$app/$exe"
+xcrun lipo "$app/$exe" -verify_arch arm64
 xcrun lipo -info "$app/$exe"
 platform=$(xcrun vtool -show-build "$app/$exe")
 printf '%s\n' "$platform"

@@ -78,7 +78,7 @@ int SDL_main(int argc,char **argv) {
         ios_perf_load(save.fileSystemRepresentation);
         ios_perf_monitor_start();
         [[SkyrimAudioSession shared] startObserving];
-        SDL_SetHint(SDL_HINT_IOS_AUDIO_CATEGORY,"AVAudioSessionCategoryAmbient");
+        SDL_SetHint(SDL_HINT_AUDIO_CATEGORY,"AVAudioSessionCategoryAmbient");
         setenv("DXVK_LOG_PATH",save.fileSystemRepresentation,1);
         setenv("DXVK_STATE_CACHE_PATH",save.fileSystemRepresentation,1);
         char *args[]={(char *)"SkyrimIOSGame",(char *)root.fileSystemRepresentation,(char *)save.fileSystemRepresentation,NULL};
