@@ -119,6 +119,12 @@ namespace dxvk {
     for (const auto& provider : m_extProviders)
       extensionsEnabled.merge(provider->getInstanceExtensions());
 
+#ifdef SKYRIM_IOS
+    // Older bundled Vulkan headers may not define portability enumeration.
+    const bool portability = extensionsAvailable.supports("VK_KHR_portability_enumeration") != 0;
+    if (portability)
+      extensionsEnabled.add("VK_KHR_portability_enumeration");
+#endif
     DxvkNameList extensionNameList = extensionsEnabled.toNameList();
     
     Logger::info("Enabled instance extensions:");
@@ -139,6 +145,10 @@ namespace dxvk {
     info.sType                    = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pNext                    = nullptr;
     info.flags                    = 0;
+#ifdef SKYRIM_IOS
+    if (portability)
+      info.flags |= VkInstanceCreateFlags(0x00000001); // ENUMERATE_PORTABILITY_BIT_KHR
+#endif
     info.pApplicationInfo         = &appInfo;
     info.enabledLayerCount        = 0;
     info.ppEnabledLayerNames      = nullptr;

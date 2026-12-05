@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(SkyrimIOS VERSION 0.2.0 LANGUAGES C OBJC)
+project(SkyrimIOS VERSION 0.3.0 LANGUAGES C OBJC)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   message(FATAL_ERROR "Configure with -DCMAKE_SYSTEM_NAME=iOS and an iOS SDK")
 endif()
 set(RUNTIME "${CMAKE_CURRENT_SOURCE_DIR}/../runtime")
 add_executable(SkyrimIOS MACOSX_BUNDLE src/main.m src/runtime_probe.c
-  src/runtime_validation.c "${RUNTIME}/heap.c" "${RUNTIME}/fpu.c")
+  src/runtime_validation.c src/vulkan_probe.m "${RUNTIME}/heap.c" "${RUNTIME}/fpu.c")
 target_include_directories(SkyrimIOS PRIVATE "${RUNTIME}")
 target_compile_definitions(SkyrimIOS PRIVATE SKYRIM_IOS GAME_SKYRIM LB_STRICT_ORDER)
 # Compile-only migration gate, not linked to the diagnostic UIApplication.
@@ -23,10 +23,26 @@ set_target_properties(SkyrimIOS PROPERTIES
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.skyrimport.ios"
   XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
-  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 2)
+  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 3)
 find_library(UIKIT UIKit REQUIRED)
 find_library(FOUNDATION Foundation REQUIRED)
 find_library(METAL Metal REQUIRED)
 find_library(METALKIT MetalKit REQUIRED)
 target_link_libraries(SkyrimIOS PRIVATE ${UIKIT} ${FOUNDATION} ${METAL} ${METALKIT})
 target_compile_options(SkyrimIOS PRIVATE -Wall -Wextra)
+
+option(IOS_ENABLE_MOLTENVK "Link static MoltenVK for Vulkan diagnostics" OFF)
+set(MOLTENVK_LIBRARY "" CACHE FILEPATH "Selected static MoltenVK binary")
+set(MOLTENVK_INCLUDE "" CACHE PATH "MoltenVK package include directory")
+if(IOS_ENABLE_MOLTENVK)
+  if(NOT EXISTS "${MOLTENVK_LIBRARY}" OR NOT EXISTS "${MOLTENVK_INCLUDE}/vulkan/vulkan.h")
+    message(FATAL_ERROR "Static MoltenVK slice and matching headers required")
+  endif()
+  target_compile_definitions(SkyrimIOS PRIVATE SKYRIM_MOLTENVK=1)
+  target_include_directories(SkyrimIOS PRIVATE "${MOLTENVK_INCLUDE}")
+  foreach(framework QuartzCore CoreGraphics IOSurface)
+    find_library(IOS_${framework} ${framework} REQUIRED)
+    target_link_libraries(SkyrimIOS PRIVATE "${IOS_${framework}}")
+  endforeach()
+  target_link_libraries(SkyrimIOS PRIVATE "${MOLTENVK_LIBRARY}" c++)
+endif()

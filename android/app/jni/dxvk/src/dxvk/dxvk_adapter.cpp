@@ -320,6 +320,11 @@ namespace dxvk {
     
     // Enable additional extensions if necessary
     extensionsEnabled.merge(m_extraExtensions);
+#ifdef SKYRIM_IOS
+    // Required to enable if the implementation advertises the subset.
+    if (m_deviceExtensions.supports("VK_KHR_portability_subset"))
+      extensionsEnabled.add("VK_KHR_portability_subset");
+#endif
     DxvkNameList extensionNameList = extensionsEnabled.toNameList();
 
     // Enable additional device features if supported

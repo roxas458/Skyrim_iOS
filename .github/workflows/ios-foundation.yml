@@ -1,4 +1,4 @@
-name: iOS Runtime Validation
+name: iOS Runtime and Metal Validation
 on:
   workflow_dispatch:
 permissions:
@@ -9,6 +9,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Test MoltenVK slice selector
+        run: python3 ios/tests/test_moltenvk_selector.py
       - name: Host runtime tests
         run: sh ios/tests/run-host-tests.sh
       - name: Compile ARM64 device target

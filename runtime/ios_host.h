@@ -44,7 +44,7 @@ static inline uint64_t ios_host_thread_id(void) {
     uint64_t tid = 0;
     return pthread_threadid_np(NULL, &tid) == 0 ? tid : 0;
 #elif defined(__linux__)
-    return (uint64_t)gettid();
+    return (uint64_t)(uintptr_t)pthread_self();
 #else
     return 0;
 #endif

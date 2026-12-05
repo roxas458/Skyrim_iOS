@@ -1,4 +1,4 @@
-# Skyrim iOS 0.2.0 — ARM64 Runtime Migration
+# Skyrim iOS 0.3.0 — Metal Graphics Integration
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -15,6 +15,20 @@ generated game code or proprietary binaries are included.
   an optimization task; a 4 GiB virtual reservation does not imply 4 GiB physical RAM.
 - Runtime main, kernel32, dispatch and profiler are compile-only targets, not the game.
 - Android/desktop branches retain their behavior. No generated game code is compiled yet.
+
+## Graphics diagnostic
+MetalKit remains available without extra dependencies. For Vulkan, supply an
+official static MoltenVK package (tested integration target: v1.2.11; not yet
+compiled on our CI). The package is not vendored. See the upstream build guide:
+https://github.com/KhronosGroup/MoltenVK/tree/v1.2.11
+
+    MOLTENVK_PACKAGE=/absolute/path/to/Package/Latest/MoltenVK sh ios/build.sh iphoneos
+    MOLTENVK_PACKAGE=/absolute/path/to/Package/Latest/MoltenVK sh ios/build.sh iphonesimulator
+
+The package must contain the matching iOS ARM64 device/simulator slice and
+Vulkan headers. Missing slices fail explicitly. A successful GPU transfer
+test is not a game frame. See [graphics audit](docs/graphics-port.md).
+DXVK portability changes are preparatory; DXVK is not linked.
 
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
@@ -33,5 +47,6 @@ A successful compilation does not establish physical-device compatibility.
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.3.0 Metal Graphics Integration: evaluate DXVK + MoltenVK, including
-  Vulkan portability restrictions. Do not distribute proprietary game files or generated code.
+- Next: 0.4.0 Game Data & File System; continue DXVK integration and physical-device validation.
+  Do not distribute proprietary game files or generated code.
+

@@ -2,6 +2,8 @@
 #import <MetalKit/MetalKit.h>
 #include "runtime_probe.h"
 #include "runtime_validation.h"
+#import <QuartzCore/CAMetalLayer.h>
+#include "vulkan_probe.h"
 
 @interface FoundationController : UIViewController <MTKViewDelegate>
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
@@ -38,12 +40,32 @@
     label.numberOfLines = 0;
     label.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightMedium];
     label.text = [NSString stringWithFormat:
-        @"SKYRIM iOS | 0.2.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
+        @"SKYRIM iOS | 0.3.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
         probe.arm64 ? @"YES" : @"NO", self.queue ? @"available" : @"unavailable",
         probe.page_size, probe.address_space_ok ? @"PASS" : @"FAIL",
         probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code,
         rt.heap, rt.virtual_alloc, rt.x87, rt.threads, rt.monotonic,
         rt.passed ? @"PASS" : @"FAIL"];
+    // A separate layer for Vulkan. Never use the MTKView's live Metal layer.
+    CAMetalLayer *vkLayer = [CAMetalLayer layer];
+    vkLayer.device = device;
+    vkLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    vkLayer.frame = CGRectMake(0, 0, 64, 64);
+    vkLayer.drawableSize = CGSizeMake(64, 64);
+    SkyrimVulkanProbe vk = skyrim_vulkan_probe((__bridge const void *)vkLayer);
+    if (vk.compiled) {
+        NSString *gpu = [NSString stringWithUTF8String:vk.gpu] ?: @"unknown";
+        label.text = [label.text stringByAppendingFormat:
+            @"\nVulkan: %@ | GPU: %@\nSurface: %d | Present queue: %d | Device: %d | Transfer: %d\nBC: %d | Geometry: %d | Depth clamp: %d | Error: %d",
+            vk.instance ? @"available" : @"failed", gpu, vk.surface, vk.present_queue,
+            vk.device, vk.transfer, vk.bc_texture, vk.geometry_shader, vk.depth_clamp, vk.error];
+        NSLog(@"Vulkan portability enum=%d subset=%d imageFormatList=%d clip=%d cull=%d api=%u",
+              vk.portability_enumeration, vk.portability_subset, vk.image_format_list,
+              vk.shader_clip_distance, vk.shader_cull_distance, vk.api_version);
+    } else {
+        label.text = [label.text stringByAppendingString:@"\nMoltenVK: not linked (Metal-only build)"];
+    }
+    label.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];
     NSLog(@"%@", label.text);
     [self.view addSubview:label];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
