@@ -12,6 +12,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #ifdef SKYRIM_IOS
+#include "ios_paths.h"
+#endif
+#ifdef SKYRIM_IOS
 #define LB_MTIME(st) ((st).st_mtimespec)
 #else
 #define LB_MTIME(st) ((st).st_mtim)
@@ -756,7 +759,9 @@ static int resolve_ci(char *path) {
         if (found && stat(probe, &st) != 0) {
             if (!dir_lookup_ci(on ? out : ".", comp, sizeof comp)) found = 0;
         }
-        on += (size_t)snprintf(out + on, sizeof out - on, "%s%s", comp, e ? "/" : "");
+        int written = snprintf(out + on, sizeof out - on, "%s%s", comp, e ? "/" : "");
+        if (written < 0 || (size_t)written >= sizeof out - on) { path[0] = 0; return 0; }
+        on += (size_t)written;
         p = e ? e + 1 : p + len;
     }
     strcpy(path, out);
@@ -764,6 +769,10 @@ static int resolve_ci(char *path) {
 }
 
 int rt_host_path(const char *win, char *out, size_t outsz) {
+#ifdef SKYRIM_IOS
+    if (!ios_map_guest_path(win, g_game_dir, g_save_dir, out, outsz)) { errno = EINVAL; return 0; }
+    return resolve_ci(out);
+#else
     char tmp[1024];
     size_t n = 0;
     const char *p = win;
@@ -787,9 +796,11 @@ int rt_host_path(const char *win, char *out, size_t outsz) {
     for (char *q = out; *q; q++) if (*q == '\\') *q = '/';
     /* collapse "//" and "./" */
     return resolve_ci(out);
+#endif
 }
 
 static void mkdirs_for(const char *path) {
+    if (!path || !*path) return;
     char tmp[1024];
     snprintf(tmp, sizeof tmp, "%s", path);
     for (char *q = tmp + 1; *q; q++)
@@ -1062,7 +1073,11 @@ SHIM(CreateDirectoryA) {
 static int find_next(GFind *g, uint32_t out) {
     struct dirent *de;
     while ((de = readdir(g->d))) {
+#ifdef SKYRIM_IOS
+        if (!ios_match_guest_name(g->pat, de->d_name)) continue;
+#else
         if (fnmatch(g->pat, de->d_name, FNM_CASEFOLD)) continue;
+#endif
         char full[1400];
         struct stat st;
         snprintf(full, sizeof full, "%s/%s", g->dir, de->d_name);
@@ -1083,6 +1098,7 @@ static int find_next(GFind *g, uint32_t out) {
 SHIM(FindFirstFileA) {
     char host[1024];
     rt_host_path(GSTR(ARG(0)), host, sizeof host);
+    if (!host[0]) { rt_set_last_error(c, ERROR_FILE_NOT_FOUND); RET(0xFFFFFFFFu, 2); }
     GFind *g = calloc(1, sizeof *g);
     char *slash = strrchr(host, '/');
     if (slash) { *slash = 0; snprintf(g->dir, sizeof g->dir, "%s", host); snprintf(g->pat, sizeof g->pat, "%s", slash + 1); }

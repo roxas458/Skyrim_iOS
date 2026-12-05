@@ -434,6 +434,8 @@ int main(int argc, char **argv) {
     if (argc > 1) snprintf(g_game_dir, sizeof g_game_dir, "%s", argv[1]);
     if (argc > 2) snprintf(g_save_dir, sizeof g_save_dir, "%s", argv[2]);
 #ifdef SKYRIM_IOS
+    if (argc < 3 || g_game_dir[0] != '/' || g_save_dir[0] != '/')
+        rt_fatal("iOS requires absolute app-owned game and save directories");
     MEM = ios_guest_reserve();
     if (!MEM) rt_fatal("cannot reserve iOS guest address space: %s", strerror(errno));
 #else

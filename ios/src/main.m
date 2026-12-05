@@ -4,9 +4,13 @@
 #include "runtime_validation.h"
 #import <QuartzCore/CAMetalLayer.h>
 #include "vulkan_probe.h"
+#import "game_data.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-@interface FoundationController : UIViewController <MTKViewDelegate>
+@interface FoundationController : UIViewController <MTKViewDelegate, UIDocumentPickerDelegate>
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
+@property(nonatomic, strong) UILabel *dataStatus;
+@property(nonatomic, strong) UIButton *importButton;
 @end
 
 @implementation FoundationController
@@ -40,7 +44,7 @@
     label.numberOfLines = 0;
     label.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightMedium];
     label.text = [NSString stringWithFormat:
-        @"SKYRIM iOS | 0.3.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
+        @"SKYRIM iOS | 0.4.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
         probe.arm64 ? @"YES" : @"NO", self.queue ? @"available" : @"unavailable",
         probe.page_size, probe.address_space_ok ? @"PASS" : @"FAIL",
         probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code,
@@ -67,14 +71,72 @@
     }
     label.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];
     NSLog(@"%@", label.text);
-    [self.view addSubview:label];
+    self.dataStatus = [[UILabel alloc] init];
+    self.dataStatus.textColor = UIColor.whiteColor;
+    self.dataStatus.textAlignment = NSTextAlignmentCenter;
+    self.dataStatus.numberOfLines = 0;
+    self.dataStatus.font = [UIFont systemFontOfSize:13];
+    NSError *directoryError = nil;
+    BOOL prepared = [SkyrimGameData prepareDirectories:&directoryError];
+    self.dataStatus.text = prepared ? SkyrimGameData.status : directoryError.localizedDescription;
+    self.importButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.importButton setTitle:@"Import Skyrim folder" forState:UIControlStateNormal];
+    [self.importButton addTarget:self action:@selector(chooseFolder) forControlEvents:UIControlEventTouchUpInside];
+    self.importButton.enabled = prepared;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label,self.dataStatus,self.importButton]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 8;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll]; [scroll addSubview:stack];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [label.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [label.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
-        [label.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:12],
-        [label.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-12]
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:8],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-8],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
+}
+- (void)chooseFolder {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
+    NSURL *source = urls.firstObject;
+    if (!source) return;
+    self.importButton.enabled = NO;
+    self.dataStatus.text = @"Importing and checking local game data…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        @autoreleasepool {
+            BOOL scoped = [source startAccessingSecurityScopedResource];
+            __block NSError *copyError = nil;
+            __block BOOL ok = NO;
+            NSError *coordError = nil;
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateReadingItemAtURL:source options:0 error:&coordError byAccessor:^(NSURL *url) {
+                NSError *localError = nil;
+                ok = [SkyrimGameData importFolder:url error:&localError];
+                copyError = localError;
+            }];
+            if (scoped) [source stopAccessingSecurityScopedResource];
+            NSString *status = ok ? SkyrimGameData.status :
+                [NSString stringWithFormat:@"Import failed: %@",(copyError ?: coordError).localizedDescription ?: @"unknown error"];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.dataStatus.text = status;
+                self.importButton.enabled = YES;
+            });
+        }
+    });
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
     (void)view; (void)size;

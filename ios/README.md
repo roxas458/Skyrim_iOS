@@ -1,4 +1,4 @@
-# Skyrim iOS 0.3.0 — Metal Graphics Integration
+# Skyrim iOS 0.4.0 — Game Data & File System
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -30,6 +30,22 @@ Vulkan headers. Missing slices fail explicitly. A successful GPU transfer
 test is not a game frame. See [graphics audit](docs/graphics-port.md).
 DXVK portability changes are preparatory; DXVK is not linked.
 
+## Import original game files
+Use Import Skyrim folder in the app and select a locally accessible original 2011
+PC installation. The app copies only required PE32 modules, optional original
+configuration/input files, and Data into a private Application Support/Game directory.
+It verifies the x86 PE headers, the TES4 master signature and three core BSA signatures.
+It reports ESM/ESP/BSA counts and a SHA-1 prefix comparison for TESV.exe.
+This is a basic format/fingerprint check, not a complete archive parser or proof of version.
+Special Edition x64 executables are rejected. No patching or generation occurs on iOS.
+Import is staged and validated before replacing the previous game; saves remain in
+Documents/SkyrimPort/Documents/My Games/Skyrim/Saves, visible in Files.
+Allow enough free space for the staged copy and any previous installation.
+Do not distribute the imported game data. Generated code is not yet linked.
+The guest path mapper rejects parent traversal and UNC paths, and maps Windows
+user paths to the save root. Case-insensitive lookup and wildcard compatibility
+are retained. The complete runtime filesystem remains unaudited; import rejects links.
+
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 
@@ -40,13 +56,14 @@ Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 Host tests also run on 64-bit Linux. GitHub Actions workflow is manual.
 Both iOS builds are unsigned; device installation requires valid signing via Xcode.
 The app shows diagnostics only, not the Skyrim menu or gameplay.
-No game files are required for this stage. No JIT or special entitlements.
+No game files are required for compilation or diagnostics. No JIT or special entitlements.
 A successful compilation does not establish physical-device compatibility.
 
 ## Open work
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.4.0 Game Data & File System; continue DXVK integration and physical-device validation.
+- Next: 0.5.0 Audio Engine; continue DXVK integration and physical-device validation.
   Do not distribute proprietary game files or generated code.
+
 

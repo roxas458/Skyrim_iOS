@@ -1,4 +1,4 @@
-name: iOS Runtime and Metal Validation
+name: iOS Runtime, Metal and File Validation
 on:
   workflow_dispatch:
 permissions:
@@ -13,6 +13,10 @@ jobs:
         run: python3 ios/tests/test_moltenvk_selector.py
       - name: Host runtime tests
         run: sh ios/tests/run-host-tests.sh
+      - name: Guest path tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -I runtime runtime/ios_paths.c ios/tests/path_test.c -o /tmp/skyrim-path-test
+          /tmp/skyrim-path-test
       - name: Compile ARM64 device target
         run: sh ios/build.sh iphoneos
       - name: Compile ARM64 simulator target
