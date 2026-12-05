@@ -11,12 +11,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   host:
-    name: Host tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    name: Host tests (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -30,76 +26,69 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: host-${{ matrix.os }}-logs
+          name: host-ubuntu-24.04-logs
           path: validation-logs/
           if-no-files-found: warn
-  diagnostic:
-    name: Diagnostic app (${{ matrix.sdk }})
-    runs-on: macos-15
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        sdk: [iphoneos, iphonesimulator]
+  mac:
+    name: macOS Intel runner — ARM64 validation
+    runs-on: macos-15-intel
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - name: Capture toolchain
+        shell: bash
         run: |
           mkdir -p validation-logs
-          { xcodebuild -version; xcrun --sdk ${{ matrix.sdk }} --show-sdk-version; cmake --version; } | tee validation-logs/toolchain.log
-      - name: Compile unsigned diagnostic app
-        shell: bash
-        run: |
-          set -o pipefail
-          sh ios/build.sh ${{ matrix.sdk }} 2>&1 | tee validation-logs/build.log
-      - name: Verify executable and bundle
-        shell: bash
-        run: |
           set -euo pipefail
-          APP="$(find ios/build/${{ matrix.sdk }} -name SkyrimIOS.app -type d -print -quit)"
-          test -n "$APP"
-          sh ios/tools/verify_bundle.sh "$APP" "${{ matrix.sdk }}" | tee validation-logs/bundle.log
-      - name: Upload diagnostic logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnostic-${{ matrix.sdk }}-logs
-          path: validation-logs/
-          if-no-files-found: warn
-  dxvk:
-    name: DXVK ARM64 static archive
-    runs-on: macos-15
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure
+          { uname -m; sw_vers; xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; xcrun --sdk iphonesimulator --show-sdk-version; cmake --version; } | tee validation-logs/toolchain.log
+      - name: macOS host tests
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           mkdir -p validation-logs
           set -o pipefail
+          sh ios/tests/run-validation.sh 2>&1 | tee validation-logs/host.log
+      - name: Compile and verify iPhone ARM64 diagnostic
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p validation-logs
+          set -euo pipefail
+          sh ios/build.sh iphoneos 2>&1 | tee validation-logs/iphoneos-build.log
+          APP="$(find ios/build/iphoneos -name SkyrimIOS.app -type d -print -quit)"
+          test -n "$APP"
+          sh ios/tools/verify_bundle.sh "$APP" iphoneos | tee validation-logs/iphoneos-bundle.log
+      - name: Compile and verify ARM64 simulator diagnostic
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p validation-logs
+          set -euo pipefail
+          sh ios/build.sh iphonesimulator 2>&1 | tee validation-logs/iphonesimulator-build.log
+          APP="$(find ios/build/iphonesimulator -name SkyrimIOS.app -type d -print -quit)"
+          test -n "$APP"
+          sh ios/tools/verify_bundle.sh "$APP" iphonesimulator | tee validation-logs/iphonesimulator-bundle.log
+      - name: Compile and verify DXVK ARM64 archive
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p validation-logs
+          set -euo pipefail
           cmake -S ios -B ios/build/dxvk-check -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DIOS_DXVK_COMPILECHECK=ON \
-            2>&1 | tee validation-logs/configure.log
-      - name: Build
-        shell: bash
-        run: |
-          set -o pipefail
+            2>&1 | tee validation-logs/dxvk-configure.log
           cmake --build ios/build/dxvk-check --config Release --target dxvk_d3d9 --parallel 2 \
-            2>&1 | tee validation-logs/dxvk.log
-      - name: Verify archive architecture
-        shell: bash
-        run: |
-          set -eu
+            2>&1 | tee validation-logs/dxvk-build.log
           ARCHIVE="$(find ios/build/dxvk-check -name libdxvk_d3d9.a -print -quit)"
           test -n "$ARCHIVE"
           xcrun lipo "$ARCHIVE" -verify_arch arm64
-          xcrun lipo -info "$ARCHIVE" | tee validation-logs/architecture.log
-      - name: Upload DXVK logs
+          xcrun lipo -info "$ARCHIVE" | tee validation-logs/dxvk-architecture.log
+      - name: Upload macOS validation logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dxvk-arm64-logs
+          name: macos-intel-validation-logs
           path: validation-logs/
           if-no-files-found: warn
