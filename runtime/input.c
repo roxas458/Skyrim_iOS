@@ -2,6 +2,14 @@
  * pad fed by the keyboard (desktop) and the touch overlay (Android). */
 #include "rt.h"
 #include <SDL2/SDL.h>
+#ifdef SKYRIM_IOS
+static pthread_mutex_t ios_input_lock = PTHREAD_MUTEX_INITIALIZER;
+#define INPUT_LOCK() pthread_mutex_lock(&ios_input_lock)
+#define INPUT_UNLOCK() pthread_mutex_unlock(&ios_input_lock)
+#else
+#define INPUT_LOCK() ((void)0)
+#define INPUT_UNLOCK() ((void)0)
+#endif
 
 static SDL_GameController *g_pads[4];
 static struct {
@@ -42,13 +50,16 @@ static const struct { SDL_Keycode key; uint16_t bit; } k_keymap[] = {
 };
 
 void input_set_virtual(uint16_t buttons, int16_t lx, int16_t ly, int16_t rx, int16_t ry, uint8_t lt, uint8_t rt) {
+    INPUT_LOCK();
     g_virt.buttons = buttons;
     g_virt.lx = lx; g_virt.ly = ly; g_virt.rx = rx; g_virt.ry = ry;
     g_virt.lt = lt; g_virt.rt = rt;
     g_packet++;
+    INPUT_UNLOCK();
 }
 
 void input_handle_event(const SDL_Event *e) {
+    INPUT_LOCK();
     switch (e->type) {
     case SDL_CONTROLLERDEVICEADDED:
         for (int i = 0; i < 4; i++)
@@ -80,10 +91,16 @@ void input_handle_event(const SDL_Event *e) {
             g_packet++;
         }
         break;
+#ifdef SKYRIM_IOS
+    case SDL_APP_WILLENTERBACKGROUND: case SDL_APP_DIDENTERBACKGROUND:
+        memset(&g_virt,0,sizeof g_virt); g_packet++; break;
+#endif
     }
+    INPUT_UNLOCK();
 }
 
 static void fill_state(int idx, uint32_t g) {
+    INPUT_LOCK();
     uint16_t b = 0;
     uint8_t lt = 0, rt = 0;
     int16_t lx = 0, ly = 0, rx = 0, ry = 0;
@@ -129,6 +146,7 @@ static void fill_state(int idx, uint32_t g) {
     M16(g + 10) = (uint16_t)ly;
     M16(g + 12) = (uint16_t)rx;
     M16(g + 14) = (uint16_t)ry;
+    INPUT_UNLOCK();
 }
 
 static int connected(uint32_t i) { return i == 0 || (i < 4 && g_pads[i]); }

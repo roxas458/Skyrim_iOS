@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SkyrimIOS VERSION 0.5.0 LANGUAGES C CXX OBJC)
+project(SkyrimIOS VERSION 0.6.0 LANGUAGES C CXX OBJC)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   message(FATAL_ERROR "Configure with -DCMAKE_SYSTEM_NAME=iOS and an iOS SDK")
 endif()
@@ -12,7 +12,7 @@ set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SDL_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/sdl" EXCLUDE_FROM_ALL)
 add_executable(SkyrimIOS MACOSX_BUNDLE src/main.m src/runtime_probe.c
   src/runtime_validation.c src/vulkan_probe.m src/game_data.m
-  src/audio_session.m src/audio_state.c src/audio_pcm.c "${RUNTIME}/heap.c" "${RUNTIME}/fpu.c")
+  src/audio_session.m src/audio_state.c src/audio_pcm.c src/touch_lab.m "${RUNTIME}/ios_touch.c" "${RUNTIME}/heap.c" "${RUNTIME}/fpu.c")
 target_include_directories(SkyrimIOS PRIVATE "${RUNTIME}")
 target_compile_definitions(SkyrimIOS PRIVATE SKYRIM_IOS GAME_SKYRIM LB_STRICT_ORDER)
 # Compile-only migration gate, not linked to the diagnostic UIApplication.
@@ -29,6 +29,12 @@ target_include_directories(ios_audio_compilecheck PRIVATE "${RUNTIME}" "${SDL_RO
 target_link_libraries(ios_audio_compilecheck PRIVATE SDL2::SDL2-static)
 set_target_properties(ios_audio_compilecheck PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
 add_dependencies(SkyrimIOS ios_audio_compilecheck)
+add_library(ios_input_compilecheck OBJECT "${RUNTIME}/input.c" "${RUNTIME}/platform_sdl.c")
+target_compile_definitions(ios_input_compilecheck PRIVATE SKYRIM_IOS GAME_SKYRIM)
+target_include_directories(ios_input_compilecheck PRIVATE "${RUNTIME}" "${SDL_ROOT}/../sdlinc")
+target_link_libraries(ios_input_compilecheck PRIVATE SDL2::SDL2-static)
+set_target_properties(ios_input_compilecheck PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
+add_dependencies(SkyrimIOS ios_input_compilecheck)
 target_link_libraries(SkyrimIOS PRIVATE SDL2::SDL2-static)
 set_target_properties(SkyrimIOS PROPERTIES
   C_STANDARD 11
@@ -37,7 +43,7 @@ set_target_properties(SkyrimIOS PROPERTIES
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.skyrimport.ios"
   XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
-  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 5)
+  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 6)
 find_library(UIKIT UIKit REQUIRED)
 find_library(FOUNDATION Foundation REQUIRED)
 find_library(METAL Metal REQUIRED)
@@ -45,7 +51,8 @@ find_library(METALKIT MetalKit REQUIRED)
 find_library(QUARTZCORE QuartzCore REQUIRED)
 find_library(UTI UniformTypeIdentifiers REQUIRED)
 find_library(AVFOUNDATION AVFoundation REQUIRED)
-target_link_libraries(SkyrimIOS PRIVATE ${UIKIT} ${FOUNDATION} ${METAL} ${METALKIT} ${QUARTZCORE} ${UTI} ${AVFOUNDATION})
+find_library(GAMECONTROLLER GameController REQUIRED)
+target_link_libraries(SkyrimIOS PRIVATE ${UIKIT} ${FOUNDATION} ${METAL} ${METALKIT} ${QUARTZCORE} ${UTI} ${AVFOUNDATION} ${GAMECONTROLLER})
 target_compile_options(SkyrimIOS PRIVATE -Wall -Wextra)
 
 option(IOS_ENABLE_MOLTENVK "Link static MoltenVK for Vulkan diagnostics" OFF)

@@ -6,6 +6,7 @@
 #include "vulkan_probe.h"
 #import "game_data.h"
 #import "audio_session.h"
+#import "touch_lab.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface FoundationController : UIViewController <MTKViewDelegate, UIDocumentPickerDelegate>
@@ -47,7 +48,7 @@
     label.numberOfLines = 0;
     label.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightMedium];
     label.text = [NSString stringWithFormat:
-        @"SKYRIM iOS | 0.5.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
+        @"SKYRIM iOS | 0.6.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
         probe.arm64 ? @"YES" : @"NO", self.queue ? @"available" : @"unavailable",
         probe.page_size, probe.address_space_ok ? @"PASS" : @"FAIL",
         probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code,
@@ -96,7 +97,10 @@
     self.audioButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.audioButton setTitle:@"Test audio" forState:UIControlStateNormal];
     [self.audioButton addTarget:self action:@selector(testAudio) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label,self.dataStatus,self.importButton,self.audioStatus,self.audioButton]];
+    UIButton *touchButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [touchButton setTitle:@"Test touch & controllers" forState:UIControlStateNormal];
+    [touchButton addTarget:self action:@selector(testTouch) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label,self.dataStatus,self.importButton,self.audioStatus,self.audioButton,touchButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 8;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -115,6 +119,11 @@
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
+}
+- (void)testTouch {
+    SkyrimTouchLab *lab = [SkyrimTouchLab new];
+    lab.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:lab animated:YES completion:nil];
 }
 - (void)testAudio {
     self.audioButton.enabled = NO;

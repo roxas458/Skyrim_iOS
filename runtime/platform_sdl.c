@@ -18,7 +18,7 @@ void platform_init(void) {
     int w = 1280, h = 720;
     Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN;
     if (getenv("LB_WINDOW")) sscanf(getenv("LB_WINDOW"), "%dx%d", &w, &h);  /* desktop testing */
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(SKYRIM_IOS)
     flags |= SDL_WINDOW_FULLSCREEN;
     SDL_DisplayMode dm;
     if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { w = dm.w; h = dm.h; }
@@ -211,7 +211,7 @@ const Uint8 *platform_keys(int *n) {
 /* Interactive test input: LB_KEYFIFO=path, lines "Key[:frames]" are queued
  * at the current frame (desktop testing only). */
 static void poll_key_fifo(void) {
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(SKYRIM_IOS)
     static FILE *fifo;
     static int tried;
     if (!tried) {

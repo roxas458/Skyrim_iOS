@@ -8,6 +8,9 @@
 // or hides the overlay (vsync itself is then always on, see d3d9_bridge.cpp).
 #include "d3d9_bridge.h"
 #include <SDL2/SDL.h>
+#ifdef SKYRIM_IOS
+#include "ios_touch.h"
+#endif
 #include <sys/stat.h>
 #include <dirent.h>
 #include <errno.h>
@@ -38,7 +41,11 @@ const float STICK_X = 0.24f, STICK_Y = -0.26f, STICK_R = 0.17f; // from bottom-l
 const Button k_kbd = {"Keyboard", 0, 0, 0, 0.08f, 0.07f, 0.045f, 0xFFE0E0E0};
 const int KBD = 100;          // Finger::button value for the keyboard button
 
-struct Finger { SDL_FingerID id; int button; bool stick; float x, y; bool used; };
+struct Finger { SDL_FingerID id; int button; bool stick; float x, y; bool used;
+#ifdef SKYRIM_IOS
+    bool look; float ox, oy;
+#endif
+};
 Finger g_fingers[10];
 float g_stick_x, g_stick_y;   // knob offset, -1..1
 bool g_available, g_decided, g_seen, g_was_on;
@@ -56,7 +63,7 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES = 
 bool available() {
     if (!g_decided) {
         g_decided = true;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(SKYRIM_IOS)
         g_available = true;
 #else
         const char *e = getenv("LB_TOUCH");
@@ -110,6 +117,9 @@ int hit_button(float x, float y) {
 void update() {
     uint16_t b = 0;
     float sx = 0, sy = 0;
+#ifdef SKYRIM_IOS
+    int16_t rx = 0, ry = 0;
+#endif
     for (auto &f : g_fingers) {
         if (!f.used) continue;
         if (f.stick) {
@@ -120,6 +130,9 @@ void update() {
             float l = std::sqrt(sx * sx + sy * sy);
             if (l > 1) { sx /= l; sy /= l; }
         } else {
+#ifdef SKYRIM_IOS
+            if (f.look) { ios_touch_axes((f.x-f.ox)*g_aspect/STICK_R,(f.y-f.oy)/STICK_R,.05f,&rx,&ry); continue; }
+#endif
             // a finger may slide between buttons
             if (f.button == KBD) continue;
             int h = hit_button(f.x, f.y);
@@ -130,7 +143,12 @@ void update() {
     g_buttons = b;
     g_stick_x = sx;
     g_stick_y = sy;
+#ifdef SKYRIM_IOS
+    int16_t lx,ly; ios_touch_axes(sx,sy,.12f,&lx,&ly);
+    input_set_virtual(b,lx,ly,rx,ry,0,0);
+#else
     input_set_virtual(b, (int16_t)(sx * 32767), (int16_t)(-sy * 32767), 0, 0, 0, 0);
+#endif
 }
 } // namespace
 
@@ -145,12 +163,17 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
     SDL_FingerID id;
     bool down = false, up = false;
     switch (e->type) {
+#ifdef SKYRIM_IOS
+    case SDL_APP_WILLENTERBACKGROUND: case SDL_APP_DIDENTERBACKGROUND:
+        for (auto &g : g_fingers) g.used = false;
+        update(); return;
+#endif
     case SDL_FINGERDOWN: down = true; /* fallthrough */
     case SDL_FINGERMOTION:
         x = e->tfinger.x; y = e->tfinger.y; id = e->tfinger.fingerId; break;
     case SDL_FINGERUP:
         up = true; x = e->tfinger.x; y = e->tfinger.y; id = e->tfinger.fingerId; break;
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(SKYRIM_IOS)
     case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: {
         int w, h;
         SDL_GetWindowSize(SDL_GetWindowFromID(e->button.windowID), &w, &h);
@@ -184,6 +207,9 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
         if (!f) return;
         f->used = true;
         f->id = id;
+#ifdef SKYRIM_IOS
+        f->look = false; f->ox = x; f->oy = y;
+#endif
         if (kbd) {
             f->button = KBD;
             f->stick = false;
@@ -193,6 +219,9 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
         f->button = hit_button(x, y);
         // anything on the left half that is not a button drives the stick
         f->stick = f->button < 0 && x < 0.5f;
+#ifdef SKYRIM_IOS
+        f->look = f->button < 0 && !f->stick;
+#endif
     }
     if (!f) return;
     f->x = x;

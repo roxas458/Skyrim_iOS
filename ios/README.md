@@ -1,4 +1,4 @@
-# Skyrim iOS 0.5.0 — Audio Engine
+# Skyrim iOS 0.6.0 — Touch Controls
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -53,6 +53,13 @@ Audio lifecycle state tracks interruptions, route changes and app inactivity.
 Original XAudio2 and DirectSound receive iOS-specific changes and compile-only
 checks. They are not yet linked to the game. See [audio audit](docs/audio-port.md).
 
+## Touch and controllers
+Open Test touch & controllers to inspect multi-touch XInput-style values,
+analog movement and look, buttons, and a connected extended gamepad.
+The diagnostic persists size, opacity and sensitivity. Original SDL input
+and touch sources receive preliminary iOS changes, but the game overlay
+is not linked. See [touch audit](docs/touch-port.md).
+
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 
@@ -70,8 +77,9 @@ A successful compilation does not establish physical-device compatibility.
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.6.0 Touch Controls; continue DXVK integration and physical-device validation.
+- Next: 0.7.0 Gameplay Compatibility; integrate the runtime and DXVK and validate on device.
   Do not distribute proprietary game files or generated code.
+
 
 
 
