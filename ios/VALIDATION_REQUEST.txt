@@ -1,2 +1,2 @@
-0.9.0 — validation request #2
-Fix SDL2 audio hint and lipo argument order after run 47531402936. Host tests passed; diagnostic compile and archive verification must be rerun.
+0.9.0 — validation request #3
+Restart requested after macOS jobs remained queued in run 47533352494. Cancel superseded run via existing workflow concurrency. No source or build configuration changes.
