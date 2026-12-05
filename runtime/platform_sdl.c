@@ -3,6 +3,9 @@
 #include "game.h"
 #include "rt.h"
 #include <SDL2/SDL.h>
+#ifdef SKYRIM_IOS_GAME
+#include "ios_perf.h"
+#endif
 #ifndef __ANDROID__
 #include <fcntl.h>
 #endif
@@ -248,6 +251,9 @@ void platform_present_hook(void) {
     SDL_Event e;
     poll_key_fifo();
     while (SDL_PollEvent(&e)) {
+#ifdef SKYRIM_IOS_GAME
+        if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) ios_perf_reset();
+#endif
         if (e.type == SDL_QUIT) {
             LOG("quit requested");
             fflush(NULL);

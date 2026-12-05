@@ -165,12 +165,18 @@ static int g_nregions;
 static pthread_mutex_t g_va_lock = PTHREAD_MUTEX_INITIALIZER;
 
 uint32_t gvalloc(uint32_t addr, uint32_t size) {
+    #ifdef SKYRIM_IOS
+    if (!size || size > UINT32_MAX - 0xFFFFu) return 0;
+    #endif
     size = (size + 0xFFFF) & ~0xFFFFu;
     pthread_mutex_lock(&g_va_lock);
     if (addr) {
         /* commit inside an existing reservation: already backed */
         for (int i = 0; i < g_nregions; i++)
             if (addr >= g_regions[i].base && addr < g_regions[i].base + g_regions[i].size) {
+#ifdef SKYRIM_IOS
+                if ((uint64_t)addr + size > (uint64_t)g_regions[i].base + g_regions[i].size) { pthread_mutex_unlock(&g_va_lock); return 0; }
+#endif
                 pthread_mutex_unlock(&g_va_lock);
                 return addr;
             }
@@ -180,7 +186,7 @@ uint32_t gvalloc(uint32_t addr, uint32_t size) {
         int clash = 0;
         for (int i = 0; i < g_nregions; i++) {
             uint32_t b = g_regions[i].base, e = b + g_regions[i].size;
-            if (cand < e && cand + size > b) { cand = e; clash = 1; }
+            if (cand < e && (uint64_t)cand + size > b) { cand = e; clash = 1; }
         }
         if (!clash) break;
     }

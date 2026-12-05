@@ -2,6 +2,10 @@
 // that need hand-written marshalling (structures with pointers, locks,
 // presentation). Everything else is generated into d3d9_bridge_gen.cpp.
 #include <SDL2/SDL.h>
+#ifdef SKYRIM_IOS_GAME
+#include "ios_perf.h"
+#include "ios_host.h"
+#endif
 #include <ctype.h>
 #include <functional>
 #include <vector>
@@ -159,7 +163,7 @@ static void pp_from_guest(uint32_t g, D3DPRESENT_PARAMETERS *pp) {
     // The VSync menu item controls the touch overlay instead (touch.cpp).
     // Phones always present with vsync; desktop test runs never wait for it.
     if (touch_available())
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(SKYRIM_IOS)
         pp->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
 #else
         pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
@@ -449,8 +453,15 @@ void B_IDirect3DDevice9_Present(CPU *c) {
     { extern void hud_screen_present(IDirect3DDevice9 *); hud_screen_present(d); }
     RECT vr = view_rect();
     const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
+    #ifdef SKYRIM_IOS_GAME
+    uint64_t start = ios_monotonic_ns();
+    #endif
     HRESULT hr = d->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)));
     platform_present_hook();
+#ifdef SKYRIM_IOS_GAME
+    uint64_t end = ios_monotonic_ns();
+    ios_perf_present(end >= start ? end-start : 0, FAILED(hr));
+#endif
     bisect_present();
     RET(hr, 5);
 }
@@ -465,8 +476,15 @@ void B_IDirect3DSwapChain9_Present(CPU *c) {
     auto *s = (IDirect3DSwapChain9 *)com_host(ARG(0));
     RECT vr = view_rect();
     const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
+    #ifdef SKYRIM_IOS_GAME
+    uint64_t start = ios_monotonic_ns();
+    #endif
     HRESULT hr = s->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)), ARG(5));
     platform_present_hook();
+#ifdef SKYRIM_IOS_GAME
+    uint64_t end = ios_monotonic_ns();
+    ios_perf_present(end >= start ? end-start : 0, FAILED(hr));
+#endif
     RET(hr, 6);
 }
 

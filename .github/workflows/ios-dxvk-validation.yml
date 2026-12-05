@@ -1,0 +1,19 @@
+name: iOS DXVK Compile Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dxvk:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure device archive (no game inputs)
+        run: |
+          cmake -S ios -B ios/build/dxvk-check -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DIOS_DXVK_COMPILECHECK=ON
+      - name: Compile static DXVK archive
+        run: cmake --build ios/build/dxvk-check --config Release --target dxvk_d3d9 --parallel 2

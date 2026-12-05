@@ -1,4 +1,4 @@
-# Skyrim iOS 0.7.0 — Gameplay Compatibility
+# Skyrim iOS 0.8.0 — Performance & Integration Validation
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -69,6 +69,13 @@ See [gameplay integration](docs/gameplay-port.md) for requirements and limitatio
 Game target has not been compiled or run yet. The local build script requires
 authorized matching inputs, generated source and a static MoltenVK package.
 
+## Performance and integration checks
+See [performance profiles and validation](docs/performance.md).
+The private game target adds CPU-side frame metrics, 30/60 FPS pacing,
+first-run or explicitly selected graphics presets and memory/thermal logs.
+An independent manual DXVK compile check needs no game inputs.
+No real-device measurements or successful game build have been recorded.
+
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 
@@ -86,8 +93,9 @@ A successful compilation does not establish physical-device compatibility.
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.8.0 Performance & Integration Validation; compile and resolve the full game target before performance claims.
+- Next: 0.9.0 iOS Validation Build; compile and resolve the diagnostic and DXVK targets first.
   Do not distribute proprietary game files or generated code.
+
 
 
 

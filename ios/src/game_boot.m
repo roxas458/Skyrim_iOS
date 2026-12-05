@@ -9,6 +9,8 @@
 #include "audio_session.h"
 #include "ios_audio.h"
 #include "game_manifest.h"
+#include "ios_perf.h"
+#import "perf_monitor.h"
 
 extern int skyrim_runtime_main(int argc,char **argv);
 /* Direct symbol for SDL's statically linked Vulkan backend. */
@@ -72,7 +74,9 @@ int SDL_main(int argc,char **argv) {
         NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
         if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"Cannot create startup log");
         setvbuf(stderr,NULL,_IOLBF,0);
-        fprintf(stderr,"iOS 0.7.0: verified local module fingerprints\n");
+        fprintf(stderr,"iOS 0.8.0: verified local module fingerprints\n");
+        ios_perf_load(save.fileSystemRepresentation);
+        ios_perf_monitor_start();
         [[SkyrimAudioSession shared] startObserving];
         SDL_SetHint(SDL_HINT_IOS_AUDIO_CATEGORY,"AVAudioSessionCategoryAmbient");
         setenv("DXVK_LOG_PATH",save.fileSystemRepresentation,1);

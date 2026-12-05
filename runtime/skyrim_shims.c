@@ -2,6 +2,9 @@
  * INI files (Get/WritePrivateProfile*), file times, misc kernel32/user32. */
 #define _GNU_SOURCE
 #include "rt.h"
+#ifdef SKYRIM_IOS_GAME
+#include "ios_perf.h"
+#endif
 #include <ctype.h>
 #include <string.h>
 #include <strings.h>
@@ -422,11 +425,30 @@ static void ini_set(IniFile *f, const char *sec, const char *key, const char *va
 void skyrim_seed_prefs(int w, int h) {
     const char *prefs = "C:\\Users\\Player\\Documents\\My Games\\Skyrim\\SkyrimPrefs.ini";
     char host[1024];
-    if (rt_host_path(prefs, host, sizeof host)) return;
+    int existed = rt_host_path(prefs, host, sizeof host);
+#ifdef SKYRIM_IOS_GAME
+    IOSPerfConfig profile = ios_perf_config();
+    if (existed && !profile.apply) return;
+    if (!host[0]) return;
+    extern void bridge_scaled_mode(uint32_t, uint32_t *, uint32_t *);
+    uint32_t mw=0,mh=0,prev=0;
+    for (uint32_t i=0;i<16;++i) {
+        bridge_scaled_mode(i,&mw,&mh);
+        if (mh<=profile.height || !mh || (i && mh>=prev)) break;
+        prev=mh;
+    }
+    if (mw && mh) { w=(int)mw; h=(int)mh; }
+#else
+    if (existed) return;
+#endif
     pthread_mutex_lock(&g_ini_lock);
     IniFile *f = ini_get(prefs);
     char low[1024];
+    #ifdef SKYRIM_IOS_GAME
+    snprintf(low, sizeof low, "%s/%s.ini", g_game_dir, profile.preset ? "medium" : "low");
+    #else
     snprintf(low, sizeof low, "%s/low.ini", g_game_dir);
+    #endif
     IniFile src = {0};
     snprintf(src.path, sizeof src.path, "%s", low);
     ini_parse(&src);
@@ -443,7 +465,7 @@ void skyrim_seed_prefs(int w, int h) {
     ini_set(f, "MAIN", "bGamepadEnable", "1");
     ini_save(f);
     pthread_mutex_unlock(&g_ini_lock);
-    LOG("seeded %s (low preset, %dx%d)", host, w, h);
+    LOG("seeded %s (preset, %dx%d)", host, w, h);
 }
 
 void skyrim_shims_init(void) {

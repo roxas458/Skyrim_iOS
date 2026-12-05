@@ -16,7 +16,9 @@ if(NOT preflight EQUAL 0)
   message(FATAL_ERROR "Local game source and input preflight failed")
 endif()
 set(DXVK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../android/app/jni/dxvk")
-add_subdirectory("${DXVK_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/dxvk" EXCLUDE_FROM_ALL)
+if(NOT TARGET dxvk_d3d9)
+  add_subdirectory("${DXVK_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/dxvk" EXCLUDE_FROM_ALL)
+endif()
 # SDL's UIKit Vulkan loader uses a direct symbol when MoltenVK is statically linked.
 target_compile_definitions(SDL2-static PRIVATE SKYRIM_IOS_STATIC_VULKAN=1)
 file(GLOB gen_sources CONFIGURE_DEPENDS "${IOS_GEN_DIR}/*.c")
@@ -28,7 +30,7 @@ set_target_properties(ios_lifted PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
 file(GLOB runtime_c CONFIGURE_DEPENDS "${RUNTIME}/*.c")
 file(GLOB runtime_cpp CONFIGURE_DEPENDS "${RUNTIME}/*.cpp")
 add_executable(SkyrimIOSGame MACOSX_BUNDLE src/game_boot.m src/game_data.m
-  src/audio_session.m src/audio_state.c src/audio_pcm.c
+  src/audio_session.m src/audio_state.c src/audio_pcm.c src/perf_monitor.m
   ${runtime_c} ${runtime_cpp} $<TARGET_OBJECTS:ios_lifted>)
 target_include_directories(SkyrimIOSGame PRIVATE "${RUNTIME}" "${IOS_GEN_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}/private" "${SDL_ROOT}/../sdlinc"
@@ -42,7 +44,7 @@ set_target_properties(SkyrimIOSGame PROPERTIES C_STANDARD 11 C_EXTENSIONS ON CXX
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.skyrimport.ios"
   XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
-  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 7)
+  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 8)
 target_link_libraries(SkyrimIOSGame PRIVATE SDL2::SDL2main SDL2::SDL2-static dxvk_d3d9
   "${MOLTENVK_LIBRARY}" c++ ${UIKIT} ${FOUNDATION} ${METAL} ${QUARTZCORE}
   ${AVFOUNDATION} ${GAMECONTROLLER})

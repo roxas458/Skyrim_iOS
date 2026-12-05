@@ -48,7 +48,7 @@
     label.numberOfLines = 0;
     label.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightMedium];
     label.text = [NSString stringWithFormat:
-        @"SKYRIM iOS | 0.7.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
+        @"SKYRIM iOS | 0.8.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
         probe.arm64 ? @"YES" : @"NO", self.queue ? @"available" : @"unavailable",
         probe.page_size, probe.address_space_ok ? @"PASS" : @"FAIL",
         probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code,

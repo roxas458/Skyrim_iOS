@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SkyrimIOS VERSION 0.7.0 LANGUAGES C CXX OBJC)
+project(SkyrimIOS VERSION 0.8.0 LANGUAGES C CXX OBJC)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   message(FATAL_ERROR "Configure with -DCMAKE_SYSTEM_NAME=iOS and an iOS SDK")
 endif()
@@ -10,6 +10,7 @@ set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 option(SKYRIM_IOS_GAME "Build private experimental game target" OFF)
+option(IOS_DXVK_COMPILECHECK "Compile DXVK static archive without game code or MoltenVK" OFF)
 option(IOS_AUTHORIZED_GAME_INPUTS "Confirm rights to use all local game and runtime inputs" OFF)
 add_subdirectory("${SDL_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/sdl" EXCLUDE_FROM_ALL)
 add_executable(SkyrimIOS MACOSX_BUNDLE src/main.m src/runtime_probe.c
@@ -45,7 +46,7 @@ set_target_properties(SkyrimIOS PROPERTIES
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.skyrimport.ios"
   XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
-  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 7)
+  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 8)
 find_library(UIKIT UIKit REQUIRED)
 find_library(FOUNDATION Foundation REQUIRED)
 find_library(METAL Metal REQUIRED)
@@ -73,6 +74,9 @@ if(IOS_ENABLE_MOLTENVK)
   target_link_libraries(SkyrimIOS PRIVATE "${MOLTENVK_LIBRARY}" c++)
 endif()
 
+if(IOS_DXVK_COMPILECHECK)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../android/app/jni/dxvk" "${CMAKE_CURRENT_BINARY_DIR}/dxvk" EXCLUDE_FROM_ALL)
+endif()
 if(SKYRIM_IOS_GAME)
   include(cmake/GameTarget.cmake)
   # This build directory is game-only: the modified SDL static Vulkan loader
