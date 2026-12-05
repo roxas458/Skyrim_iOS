@@ -1,0 +1,85 @@
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <CommonCrypto/CommonDigest.h>
+#include <SDL.h>
+#include <vulkan/vulkan.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "game_data.h"
+#include "audio_session.h"
+#include "ios_audio.h"
+#include "game_manifest.h"
+
+extern int skyrim_runtime_main(int argc,char **argv);
+/* Direct symbol for SDL's statically linked Vulkan backend. */
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL skyrim_ios_vk_get_instance_proc_addr(VkInstance i,const char *name) {
+    return vkGetInstanceProcAddr(i,name);
+}
+static NSString *sha256(NSURL *url) {
+    NSFileHandle *h=[NSFileHandle fileHandleForReadingFromURL:url error:nil];
+    if(!h)return nil;
+    CC_SHA256_CTX c;CC_SHA256_Init(&c);
+    BOOL ok=YES;
+    for(;;){
+        NSData *d=[h readDataUpToLength:65536 error:nil];
+        if(!d){ok=NO;break;}if(!d.length)break;
+        CC_SHA256_Update(&c,d.bytes,(CC_LONG)d.length);
+    }
+    [h closeAndReturnError:nil];
+    if(!ok)return nil;
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];CC_SHA256_Final(hash,&c);
+    NSMutableString *s=[NSMutableString stringWithCapacity:64];
+    for(unsigned i=0;i<sizeof hash;i++)[s appendFormat:@"%02x",hash[i]];
+    return s;
+}
+static NSString *verify(NSURL *root) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *exe=@"TESV.exe";
+    for(NSString *candidate in @[@"TESV.exe.unpacked.exe",@"TESV_unpacked.exe",@"TESV.exe"]){
+        if([fm fileExistsAtPath:[root URLByAppendingPathComponent:candidate].path]){exe=candidate;break;}
+    }
+    NSArray *names=@[exe,@"d3dx9_42.dll",@"binkw32.dll",@"X3DAudio1_7.dll"];
+    for(NSUInteger i=0;i<names.count;i++){
+        NSURL *u=[root URLByAppendingPathComponent:names[i]];
+        NSString *expected=[NSString stringWithUTF8String:ios_game_hashes[i]];
+        if(![sha256(u) isEqualToString:expected])
+            return [NSString stringWithFormat:@"Missing or mismatched local module: %@",names[i]];
+    }
+    return nil;
+}
+static int startup_error(NSString *message) {
+    NSLog(@"Game startup refused: %@",message);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Skyrim iOS",message.UTF8String,NULL);
+    return 1;
+}
+int SDL_main(int argc,char **argv) {
+    (void)argc;(void)argv;
+    @autoreleasepool {
+        NSError *error=nil;
+        if(![SkyrimGameData prepareDirectories:&error])return startup_error(error.localizedDescription);
+        NSURL *root=SkyrimGameData.gameURL;
+        NSURL *save=SkyrimGameData.saveURL;
+        NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        NSURL *incoming=[docs URLByAppendingPathComponent:@"SkyrimImport" isDirectory:YES];
+        if(![NSFileManager.defaultManager fileExistsAtPath:root.path] &&
+           [NSFileManager.defaultManager fileExistsAtPath:incoming.path]){
+            if(![SkyrimGameData importFolder:incoming error:&error])return startup_error(error.localizedDescription);
+        }
+        NSString *reason=verify(root);
+        if(reason)return startup_error([reason stringByAppendingString:@"\nImport the matching authorized game files first."]);
+        if(strlen(root.fileSystemRepresentation)>=1024 || strlen(save.fileSystemRepresentation)>=1024)
+            return startup_error(@"App directory path exceeds runtime limit");
+        NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
+        if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"Cannot create startup log");
+        setvbuf(stderr,NULL,_IOLBF,0);
+        fprintf(stderr,"iOS 0.7.0: verified local module fingerprints\n");
+        [[SkyrimAudioSession shared] startObserving];
+        SDL_SetHint(SDL_HINT_IOS_AUDIO_CATEGORY,"AVAudioSessionCategoryAmbient");
+        setenv("DXVK_LOG_PATH",save.fileSystemRepresentation,1);
+        setenv("DXVK_STATE_CACHE_PATH",save.fileSystemRepresentation,1);
+        char *args[]={(char *)"SkyrimIOSGame",(char *)root.fileSystemRepresentation,(char *)save.fileSystemRepresentation,NULL};
+        int rc=skyrim_runtime_main(3,args);
+        fprintf(stderr,"runtime returned %d\n",rc);
+        return rc;
+    }
+}

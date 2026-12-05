@@ -45,6 +45,9 @@ const char* defaultPaths[] = {
 /* Since libSDL is static, could use RTLD_SELF. Using RTLD_DEFAULT is future
  * proofing. */
 #define DEFAULT_HANDLE RTLD_DEFAULT
+#ifdef SKYRIM_IOS_STATIC_VULKAN
+extern VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL skyrim_ios_vk_get_instance_proc_addr(VkInstance, const char *);
+#endif
 
 int UIKit_Vulkan_LoadLibrary(_THIS, const char *path)
 {
@@ -66,9 +69,13 @@ int UIKit_Vulkan_LoadLibrary(_THIS, const char *path)
 
     if (!path) {
         /* Handle the case where Vulkan Portability is linked statically. */
+#ifdef SKYRIM_IOS_STATIC_VULKAN
+        vkGetInstanceProcAddr = skyrim_ios_vk_get_instance_proc_addr;
+#else
         vkGetInstanceProcAddr =
         (PFN_vkGetInstanceProcAddr)dlsym(DEFAULT_HANDLE,
                                          "vkGetInstanceProcAddr");
+#endif
     }
 
     if (vkGetInstanceProcAddr) {

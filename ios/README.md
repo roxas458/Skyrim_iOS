@@ -1,4 +1,4 @@
-# Skyrim iOS 0.6.0 — Touch Controls
+# Skyrim iOS 0.7.0 — Gameplay Compatibility
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -60,6 +60,15 @@ The diagnostic persists size, opacity and sensitivity. Original SDL input
 and touch sources receive preliminary iOS changes, but the game overlay
 is not linked. See [touch audit](docs/touch-port.md).
 
+## Experimental game target
+An opt-in private SkyrimIOSGame target links original runtime, local generated
+modules, SDL2, DXVK and MoltenVK. It is separate from the default diagnostic.
+No generated code or game binaries are committed or built in public CI.
+Use only inputs and components you have rights to use; see the upstream license.
+See [gameplay integration](docs/gameplay-port.md) for requirements and limitations.
+Game target has not been compiled or run yet. The local build script requires
+authorized matching inputs, generated source and a static MoltenVK package.
+
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 
@@ -77,8 +86,9 @@ A successful compilation does not establish physical-device compatibility.
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.7.0 Gameplay Compatibility; integrate the runtime and DXVK and validate on device.
+- Next: 0.8.0 Performance & Integration Validation; compile and resolve the full game target before performance claims.
   Do not distribute proprietary game files or generated code.
+
 
 
 

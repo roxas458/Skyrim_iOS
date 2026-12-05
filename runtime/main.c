@@ -397,7 +397,11 @@ static void check_game_dir(void) {
         rt_fatal("missing from %s: %s (the DLLs may also sit in a redist subfolder)", g_game_dir, missing);
 }
 
+#ifdef SKYRIM_IOS_GAME
+int skyrim_runtime_main(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     install_crash_handler();
     const char *env = getenv("LB_LOG");
     if (env) g_log_level = atoi(env);
@@ -444,6 +448,7 @@ int main(int argc, char **argv) {
     /* keep the null page inaccessible to catch null derefs */
     mprotect(MEM, 0x10000, PROT_NONE);
 #endif
+    LOG("startup: initializing Win32 shims");
     rt_init_shims();
     { extern void rt_watchdog_start(void); rt_watchdog_start(); }
     /* dxvk writes its pipeline state cache to the working directory; keep the game folder clean */
@@ -454,6 +459,7 @@ int main(int argc, char **argv) {
     { extern void port_restore_defaults(void); port_restore_defaults(); }
 #endif
     extern void platform_init(void);
+    LOG("startup: initializing SDL/Vulkan platform");
     platform_init();
 #ifdef GAME_SKYRIM
     {
@@ -475,6 +481,7 @@ int main(int argc, char **argv) {
     int ndll = 0;
     for (; g_dll_modules[ndll]; ndll++)
         dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]);
+    LOG("startup: loading game image");
     load_pe(GAME_EXE, 0, GAME_EXE);
     extern void touch_setup_guest(void);
     touch_setup_guest();
@@ -487,6 +494,7 @@ int main(int argc, char **argv) {
     /* push a return address that ends the process when main returns */
     c->r[4] -= 4;
     M32(c->r[4]) = 0;
+    LOG("startup: entering statically recompiled guest entrypoint %08x", g_entry);
     rt_call(c, g_entry);
     LOG("entry returned eax=%u", c->r[0]);
     return (int)c->r[0];

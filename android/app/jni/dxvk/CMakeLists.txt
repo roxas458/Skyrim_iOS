@@ -1,6 +1,11 @@
 # dxvk-native D3D9 (native-1.9.2b, patched for mobile GPUs). Source list and
 # generated shader headers come from a desktop meson build (tools/make_android.py).
-add_library(dxvk_d3d9 SHARED
+if(SKYRIM_IOS_GAME)
+  set(DXVK_LIBRARY_TYPE STATIC)
+else()
+  set(DXVK_LIBRARY_TYPE SHARED)
+endif()
+add_library(dxvk_d3d9 ${DXVK_LIBRARY_TYPE}
     src/d3d9/d3d9_adapter.cpp
     src/d3d9/d3d9_buffer.cpp
     src/d3d9/d3d9_common_buffer.cpp
@@ -129,4 +134,9 @@ target_compile_definitions(dxvk_d3d9 PRIVATE NOMINMAX _WIN32_WINNT=0xa00 DXVK_NA
     DXVK_WSI_SDL2 DXVK_PLATFORM_LINUX _FILE_OFFSET_BITS=64)
 target_compile_options(dxvk_d3d9 PRIVATE -O2 "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdint>" "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstring>"
     -Wno-deprecated-declarations -Wno-everything -fvisibility=default)
-target_link_libraries(dxvk_d3d9 PRIVATE SDL2 vulkan $<$<BOOL:${ANDROID}>:log>)
+if(SKYRIM_IOS_GAME)
+  target_compile_definitions(dxvk_d3d9 PRIVATE SKYRIM_IOS)
+  target_link_libraries(dxvk_d3d9 PRIVATE SDL2::SDL2-static "${MOLTENVK_LIBRARY}")
+else()
+  target_link_libraries(dxvk_d3d9 PRIVATE SDL2 vulkan $<$<BOOL:${ANDROID}>:log>)
+endif()

@@ -3,6 +3,9 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_vulkan.h>
 
+#ifdef SKYRIM_IOS
+extern "C" void *platform_window(void);
+#endif
 namespace dxvk {
 
   DxvkPlatformExts DxvkPlatformExts::s_instance;
@@ -15,12 +18,16 @@ namespace dxvk {
   DxvkNameSet DxvkPlatformExts::getInstanceExtensions() {
     // No dummy window: Android allows only one SDL window, and SDL >= 2.0.8
     // accepts a null window here.
+    SDL_Window *window = nullptr;
+#ifdef SKYRIM_IOS
+    window = static_cast<SDL_Window *>(platform_window());
+#endif
     uint32_t extensionCount = 0;
-    if (!SDL_Vulkan_GetInstanceExtensions(nullptr, &extensionCount, nullptr))
+    if (!SDL_Vulkan_GetInstanceExtensions(window, &extensionCount, nullptr))
       throw DxvkError(str::format("SDL2 WSI: Failed to get instance extension count. ", SDL_GetError()));
 
     auto extensionNames = std::vector<const char *>(extensionCount);
-    if (!SDL_Vulkan_GetInstanceExtensions(nullptr, &extensionCount, extensionNames.data()))
+    if (!SDL_Vulkan_GetInstanceExtensions(window, &extensionCount, extensionNames.data()))
       throw DxvkError(str::format("SDL2 WSI: Failed to get instance extensions. ", SDL_GetError()));
 
     DxvkNameSet names;
