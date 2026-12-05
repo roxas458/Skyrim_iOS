@@ -3,6 +3,9 @@
  * thread. The primary buffer only exists to satisfy the API. */
 #include "hcom.h"
 #include <SDL2/SDL.h>
+#ifdef SKYRIM_IOS
+#include "ios_audio.h"
+#endif
 
 #define MIX_RATE 44100
 #define MAX_BUFFERS 512
@@ -51,6 +54,9 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
     float *out = (float *)stream;
     int frames = len / (int)(2 * sizeof(float));
     memset(stream, 0, (size_t)len);
+#ifdef SKYRIM_IOS
+    if (ios_audio_is_suspended()) return;
+#endif
     SDL_LockMutex(g_mix_lock);
     for (int k = 0; k < MAX_BUFFERS; k++) {
         DSBuf *b = g_bufs[k];
@@ -88,6 +94,9 @@ static void audio_open(void) {
     want.format = AUDIO_F32SYS;
     want.channels = 2;
     want.samples = 1024;
+#ifdef SKYRIM_IOS
+    want.samples = 512;
+#endif
     want.callback = mix_cb;
     rt_host_affinity_begin();  /* SDL's audio thread runs no guest code */
     g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);

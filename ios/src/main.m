@@ -5,12 +5,15 @@
 #import <QuartzCore/CAMetalLayer.h>
 #include "vulkan_probe.h"
 #import "game_data.h"
+#import "audio_session.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface FoundationController : UIViewController <MTKViewDelegate, UIDocumentPickerDelegate>
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, strong) UILabel *dataStatus;
 @property(nonatomic, strong) UIButton *importButton;
+@property(nonatomic, strong) UIButton *audioButton;
+@property(nonatomic, strong) UILabel *audioStatus;
 @end
 
 @implementation FoundationController
@@ -44,7 +47,7 @@
     label.numberOfLines = 0;
     label.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightMedium];
     label.text = [NSString stringWithFormat:
-        @"SKYRIM iOS | 0.4.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
+        @"SKYRIM iOS | 0.5.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
         probe.arm64 ? @"YES" : @"NO", self.queue ? @"available" : @"unavailable",
         probe.page_size, probe.address_space_ok ? @"PASS" : @"FAIL",
         probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code,
@@ -83,7 +86,17 @@
     [self.importButton setTitle:@"Import Skyrim folder" forState:UIControlStateNormal];
     [self.importButton addTarget:self action:@selector(chooseFolder) forControlEvents:UIControlEventTouchUpInside];
     self.importButton.enabled = prepared;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label,self.dataStatus,self.importButton]];
+    [[SkyrimAudioSession shared] startObserving];
+    self.audioStatus = [[UILabel alloc] init];
+    self.audioStatus.textColor = UIColor.whiteColor;
+    self.audioStatus.textAlignment = NSTextAlignmentCenter;
+    self.audioStatus.numberOfLines = 0;
+    self.audioStatus.font = [UIFont systemFontOfSize:13];
+    self.audioStatus.text = @"Audio: not tested";
+    self.audioButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.audioButton setTitle:@"Test audio" forState:UIControlStateNormal];
+    [self.audioButton addTarget:self action:@selector(testAudio) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label,self.dataStatus,self.importButton,self.audioStatus,self.audioButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 8;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -102,6 +115,15 @@
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
+}
+- (void)testAudio {
+    self.audioButton.enabled = NO;
+    self.audioStatus.text = @"Playing short diagnostic tone…";
+    __weak typeof(self) weakSelf = self;
+    [[SkyrimAudioSession shared] playDiagnostic:^(NSString *status) {
+        weakSelf.audioStatus.text = status;
+        weakSelf.audioButton.enabled = YES;
+    }];
 }
 - (void)chooseFolder {
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]

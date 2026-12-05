@@ -1,4 +1,4 @@
-# Skyrim iOS 0.4.0 — Game Data & File System
+# Skyrim iOS 0.5.0 — Audio Engine
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -46,6 +46,13 @@ The guest path mapper rejects parent traversal and UNC paths, and maps Windows
 user paths to the save root. Case-insensitive lookup and wildcard compatibility
 are retained. The complete runtime filesystem remains unaudited; import rejects links.
 
+## Audio
+The diagnostic now builds bundled SDL2 statically and exposes Test audio.
+It produces a quiet generated tone and reports whether the SDL queue drains.
+Audio lifecycle state tracks interruptions, route changes and app inactivity.
+Original XAudio2 and DirectSound receive iOS-specific changes and compile-only
+checks. They are not yet linked to the game. See [audio audit](docs/audio-port.md).
+
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 
@@ -63,7 +70,8 @@ A successful compilation does not establish physical-device compatibility.
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.5.0 Audio Engine; continue DXVK integration and physical-device validation.
+- Next: 0.6.0 Touch Controls; continue DXVK integration and physical-device validation.
   Do not distribute proprietary game files or generated code.
+
 
 

@@ -9,6 +9,9 @@
  * mix (locked, buffer events recorded), then the recorded events (unlocked). */
 #include "hcom.h"
 #include <SDL2/SDL.h>
+#ifdef SKYRIM_IOS
+#include "ios_audio.h"
+#endif
 #include <math.h>
 #include <pthread.h>
 #include <time.h>
@@ -351,6 +354,18 @@ static uint64_t now_us(void) {
     return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
 }
 
+#ifdef SKYRIM_IOS
+/* Mixer thread alone owns the device after startup. SDL handles CoreAudio
+ * interruptions; this layer clears stale data and retries failed output. */
+static SDL_AudioDeviceID ios_xa_open(void) {
+    SDL_AudioSpec want = {0}, have;
+    want.freq = g_rate; want.format = AUDIO_F32SYS;
+    want.channels = 2; want.samples = 512;
+    SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (dev) SDL_PauseAudioDevice(dev, 0);
+    return dev;
+}
+#endif
 static void *engine_main(void *arg) {
     (void)arg;
     CPU *c = rt_new_cpu();
@@ -358,13 +373,39 @@ static void *engine_main(void *arg) {
     int frames = g_rate * PASS_FRAMES_MS / 1000;
     float *out = malloc(sizeof(float) * 2 * (size_t)frames);
     uint64_t next = now_us();
+#ifdef SKYRIM_IOS
+    uint32_t generation = ios_audio_generation();
+    uint64_t retry_at = 0;
+#endif
     for (;;) {
+#ifdef SKYRIM_IOS
+        if (ios_audio_is_suspended()) {
+            if (g_dev) SDL_ClearQueuedAudio(g_dev);
+            next = now_us();
+            usleep(PASS_FRAMES_MS * 1000);
+            continue;
+        }
+        uint32_t current = ios_audio_generation();
+        if (current != generation) {
+            generation = current;
+            if (g_dev) { SDL_CloseAudioDevice(g_dev); g_dev = 0; }
+            retry_at = 0;
+            next = now_us();
+        }
+        if (!g_dev && now_us() >= retry_at) {
+            g_dev = ios_xa_open();
+            retry_at = now_us() + 1000000;
+        }
+#endif
         if (g_dev) {
             /* keep about 40 ms queued; a device that stops draining for 200 ms
              * is dropped and mixing continues on the timer */
             Uint32 q0 = SDL_GetQueuedAudioSize(g_dev), q;
             uint64_t t0 = now_us();
             while ((q = SDL_GetQueuedAudioSize(g_dev)) > (Uint32)(4 * frames * 2 * sizeof(float))) {
+#ifdef SKYRIM_IOS
+                if (ios_audio_is_suspended()) break;
+#endif
                 if (q < q0) { q0 = q; t0 = now_us(); }
                 else if (now_us() - t0 > 200000) {
                     LOG("xaudio2: audio device stalled, mixing silently");
@@ -382,8 +423,18 @@ static void *engine_main(void *arg) {
             next += PASS_FRAMES_MS * 1000;
         }
         if (!g_running) { usleep(PASS_FRAMES_MS * 1000); continue; }
+#ifdef SKYRIM_IOS
+        if (ios_audio_is_suspended()) continue;
+#endif
         engine_pass(c, frames, out);
+#ifdef SKYRIM_IOS
+        if (g_dev && !ios_audio_is_suspended() &&
+            SDL_QueueAudio(g_dev, out, (Uint32)(sizeof(float) * 2 * (size_t)frames)) != 0) {
+            SDL_CloseAudioDevice(g_dev); g_dev = 0; next = now_us();
+        }
+#else
         if (g_dev) SDL_QueueAudio(g_dev, out, (Uint32)(sizeof(float) * 2 * (size_t)frames));
+#endif
     }
     return NULL;
 }
@@ -397,6 +448,9 @@ static void engine_start_thread(void) {
     want.format = AUDIO_F32SYS;
     want.channels = 2;
     want.samples = 1024;
+#ifdef SKYRIM_IOS
+    want.samples = 512;
+#endif
     rt_host_affinity_begin();  /* SDL's audio thread runs no guest code */
     g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     rt_host_affinity_end();

@@ -1,4 +1,4 @@
-name: iOS Runtime, Metal and File Validation
+name: iOS Runtime, Metal, File and Audio Validation
 on:
   workflow_dispatch:
 permissions:
@@ -17,6 +17,10 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror -I runtime runtime/ios_paths.c ios/tests/path_test.c -o /tmp/skyrim-path-test
           /tmp/skyrim-path-test
+      - name: Audio state and PCM tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -I runtime -I ios/src ios/src/audio_state.c ios/src/audio_pcm.c ios/tests/audio_test.c -lm -o /tmp/skyrim-audio-test
+          /tmp/skyrim-audio-test
       - name: Compile ARM64 device target
         run: sh ios/build.sh iphoneos
       - name: Compile ARM64 simulator target
