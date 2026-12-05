@@ -1,2 +1,2 @@
-0.9.0 — validation request #4
-Use a single macos-15-intel runner for sequential cross-compilation checks after persistent macos-15 queue delays. Preserve ARM64 build targets and source code.
+0.9.0 — validation request #5
+Restore original macos-15 ARM runner configuration and independent validation jobs after both ARM and Intel runner queue delays. Preserve all code fixes; no further automatic retries.
