@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.22)
+project(SkyrimIOS VERSION 0.1.0 LANGUAGES C OBJC)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  message(FATAL_ERROR "Configure with -DCMAKE_SYSTEM_NAME=iOS and an iOS SDK")
+endif()
+add_executable(SkyrimIOS MACOSX_BUNDLE src/main.m src/runtime_probe.c)
+set_target_properties(SkyrimIOS PROPERTIES
+  C_STANDARD 11
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
+  XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
+  XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+  XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.skyrimport.ios"
+  XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
+  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 1)
+find_library(UIKIT UIKit REQUIRED)
+find_library(FOUNDATION Foundation REQUIRED)
+find_library(METAL Metal REQUIRED)
+find_library(METALKIT MetalKit REQUIRED)
+target_link_libraries(SkyrimIOS PRIVATE ${UIKIT} ${FOUNDATION} ${METAL} ${METALKIT})
+target_compile_options(SkyrimIOS PRIVATE -Wall -Wextra)
