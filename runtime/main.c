@@ -5,6 +5,9 @@
 #include "game.h"
 #include "rt.h"
 #include "rt_table.h"
+#ifdef SKYRIM_IOS
+#include "ios_host.h"
+#endif
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -430,10 +433,15 @@ int main(int argc, char **argv) {
 #endif
     if (argc > 1) snprintf(g_game_dir, sizeof g_game_dir, "%s", argv[1]);
     if (argc > 2) snprintf(g_save_dir, sizeof g_save_dir, "%s", argv[2]);
+#ifdef SKYRIM_IOS
+    MEM = ios_guest_reserve();
+    if (!MEM) rt_fatal("cannot reserve iOS guest address space: %s", strerror(errno));
+#else
     MEM = mmap(NULL, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (MEM == MAP_FAILED) rt_fatal("cannot reserve guest address space");
     /* keep the null page inaccessible to catch null derefs */
     mprotect(MEM, 0x10000, PROT_NONE);
+#endif
     rt_init_shims();
     { extern void rt_watchdog_start(void); rt_watchdog_start(); }
     /* dxvk writes its pipeline state cache to the working directory; keep the game folder clean */

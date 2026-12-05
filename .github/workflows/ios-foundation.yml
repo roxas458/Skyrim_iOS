@@ -1,4 +1,4 @@
-name: iOS Foundation
+name: iOS Runtime Validation
 on:
   workflow_dispatch:
 permissions:
@@ -9,10 +9,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Native memory smoke test
-        run: |
-          cc -std=c11 -Wall -Wextra -Werror ios/src/runtime_probe.c ios/tests/probe_test.c -o /tmp/skyrim-ios-probe
-          /tmp/skyrim-ios-probe
+      - name: Host runtime tests
+        run: sh ios/tests/run-host-tests.sh
       - name: Compile ARM64 device target
         run: sh ios/build.sh iphoneos
       - name: Compile ARM64 simulator target

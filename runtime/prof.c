@@ -1,3 +1,10 @@
+#ifdef SKYRIM_IOS
+/* Linux /proc and Linux ucontext sampling are not available on iOS.
+ * Use Instruments until an Apple-specific profiler is implemented. */
+void prof_start(void) {}
+void prof_report(void) {}
+void cpu_report(void) {}
+#else
 /* Sampling profiler: SIGPROF every 1 ms of process CPU time records the
  * interrupted PC; the watchdog prints the hottest functions every 30 s, so a
  * player's log.txt shows where the time goes. save/noprof.txt turns it off. */
@@ -166,3 +173,5 @@ void cpu_report(void) {
     if (last_t != 0) LOG("cpu: %.0f%% of one core in total;%s", total, out);
     last_t = now;
 }
+
+#endif /* SKYRIM_IOS */

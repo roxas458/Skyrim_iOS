@@ -2,6 +2,9 @@
 /* Indirect call/jump dispatch, host<->guest call bridging, and traps. */
 #include "rt.h"
 #include "rt_table.h"
+#ifdef SKYRIM_IOS
+#include "ios_host.h"
+#endif
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -73,7 +76,11 @@ static void wd_note(CPU *c, const char *name) {
     if (t_wd < 0) {
         t_wd = __atomic_fetch_add(&g_wd_n, 1, __ATOMIC_RELAXED);
         if (t_wd >= WD_MAX) t_wd = WD_MAX - 1;
+        #ifdef SKYRIM_IOS
+        g_wd[t_wd].tid = (uint32_t)ios_host_thread_id();
+#else
         g_wd[t_wd].tid = (uint32_t)gettid();
+#endif
         g_wd[t_wd].th = pthread_self();
     }
     g_wd[t_wd].name = name;
@@ -97,7 +104,7 @@ static const char *rtti_name(uint32_t obj) {
     return (const char *)(MEM + td + 8);
 }
 
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(SKYRIM_IOS)
 #include <execinfo.h>
 #include <signal.h>
 /* desktop: SIGUSR2 makes a thread print its host backtrace (guest call chain) */
@@ -144,7 +151,7 @@ static void *wd_thread(void *arg) {
 #endif
             }
         }
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(SKYRIM_IOS)
         if (tick == 26) {
             LOG("io guard 0x1B97ED8 = %d", M8(0x1B97ED8));
             signal(SIGUSR2, wd_bt);
@@ -158,9 +165,12 @@ static void *wd_thread(void *arg) {
 }
 
 void rt_watchdog_start(void) {
+#ifndef SKYRIM_IOS
     pthread_t th;
     pthread_create(&th, NULL, wd_thread, NULL);
     pthread_detach(th);
+#endif
+    /* iOS: defer the unsynchronized diagnostic reader until it is ported. */
 }
 
 void rt_call(CPU *c, uint32_t t) {

@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <MetalKit/MetalKit.h>
 #include "runtime_probe.h"
+#include "runtime_validation.h"
 
 @interface FoundationController : UIViewController <MTKViewDelegate>
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
@@ -29,6 +30,7 @@
         [surface setNeedsDisplay];
     }
     SkyrimIOSProbe probe = skyrim_ios_probe();
+    SkyrimRuntimeValidation rt = skyrim_runtime_validate();
     UILabel *label = [[UILabel alloc] init];
     label.translatesAutoresizingMaskIntoConstraints = NO;
     label.textColor = UIColor.whiteColor;
@@ -36,10 +38,12 @@
     label.numberOfLines = 0;
     label.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightMedium];
     label.text = [NSString stringWithFormat:
-        @"SKYRIM iOS | 0.1.0\nFoundation diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d",
+        @"SKYRIM iOS | 0.2.0\nRuntime diagnostic — not the game\nARM64: %@ | Metal: %@\nPage: %zu bytes | 4 GiB VA: %@ | R/W: %@\nProbe error: %d\nHeap: %d | VA: %d | x87: %d | Threads: %d | Clock: %d\nRuntime: %@",
         probe.arm64 ? @"YES" : @"NO", self.queue ? @"available" : @"unavailable",
         probe.page_size, probe.address_space_ok ? @"PASS" : @"FAIL",
-        probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code];
+        probe.read_write_ok ? @"PASS" : @"FAIL", probe.error_code,
+        rt.heap, rt.virtual_alloc, rt.x87, rt.threads, rt.monotonic,
+        rt.passed ? @"PASS" : @"FAIL"];
     NSLog(@"%@", label.text);
     [self.view addSubview:label];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
