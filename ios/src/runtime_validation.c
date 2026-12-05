@@ -25,6 +25,7 @@ static void validate_once(void) {
     MEM = ios_guest_reserve();
     if (!MEM) return;
     result.reserve = 1;
+    int rejected = !gvalloc(0,0) && !gvalloc(0,UINT32_MAX) && !gmalloc(UINT32_MAX);
     uint32_t a = gmalloc(80), b = gmalloc(128);
     if (a && b && a != b && !(a & 15u) && !(b & 15u)) {
         M32(a) = 0x12345678;
@@ -43,7 +44,7 @@ static void validate_once(void) {
         gvfree(v);
         uint32_t w = gvalloc(0, 0x10000);
         if (w) {
-            result.virtual_alloc = w == v && M32(w) == 0 && M8(w + 0xffffu) == 0;
+            result.virtual_alloc = rejected && w == v && M32(w) == 0 && M8(w + 0xffffu) == 0 && !gvalloc(w + 0x8000,0x10000);
             gvfree(w);
         }
     }

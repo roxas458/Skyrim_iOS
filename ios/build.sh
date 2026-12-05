@@ -20,4 +20,4 @@ cmake -S . -B "build/$sdk" -G Xcode \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
   -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
   -DIOS_ENABLE_MOLTENVK="$mode" -DMOLTENVK_LIBRARY="$library" -DMOLTENVK_INCLUDE="$include"
-cmake --build "build/$sdk" --config Release
+cmake --build "build/$sdk" --config Release --target SkyrimIOS --parallel 2

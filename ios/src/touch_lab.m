@@ -2,6 +2,7 @@
 #import <GameController/GameController.h>
 #include "ios_touch.h"
 #include <stdint.h>
+#include <math.h>
 
 typedef struct { const char *label; uint16_t bit; int role; float x,y; } LabButton;
 static const LabButton buttons[]={

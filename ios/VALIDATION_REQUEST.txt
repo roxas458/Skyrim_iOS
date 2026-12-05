@@ -1,0 +1,2 @@
+0.9.0 — initial iOS validation request
+Scope: portable host tests, unsigned diagnostics for device and simulator, DXVK static compilation. No game inputs or binary publication.

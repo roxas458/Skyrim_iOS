@@ -74,7 +74,7 @@ int SDL_main(int argc,char **argv) {
         NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
         if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"Cannot create startup log");
         setvbuf(stderr,NULL,_IOLBF,0);
-        fprintf(stderr,"iOS 0.8.0: verified local module fingerprints\n");
+        fprintf(stderr,"iOS 0.9.0: verified local module fingerprints\n");
         ios_perf_load(save.fileSystemRepresentation);
         ios_perf_monitor_start();
         [[SkyrimAudioSession shared] startObserving];

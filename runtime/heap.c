@@ -82,7 +82,7 @@ uint32_t gmalloc(uint32_t n) {
             return b + HDR;
         }
     }
-    if (g_top + need > GUEST_HEAP_END) {
+    if ((uint64_t)g_top + need > GUEST_HEAP_END) {
         pthread_mutex_unlock(&g_heap_lock);
         LOG("guest heap exhausted (%u bytes requested)", n);
         return 0;

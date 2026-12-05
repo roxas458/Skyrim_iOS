@@ -1,0 +1,104 @@
+name: iOS 0.9 Validation Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ios/VALIDATION_REQUEST.txt]
+permissions:
+  contents: read
+concurrency:
+  group: ios-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    name: Host tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run independent host test groups
+        shell: bash
+        run: |
+          mkdir -p validation-logs
+          set -o pipefail
+          sh ios/tests/run-validation.sh 2>&1 | tee validation-logs/host.log
+      - name: Upload host logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.os }}-logs
+          path: validation-logs/
+          if-no-files-found: warn
+  diagnostic:
+    name: Diagnostic app (${{ matrix.sdk }})
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphoneos, iphonesimulator]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture toolchain
+        run: |
+          mkdir -p validation-logs
+          { xcodebuild -version; xcrun --sdk ${{ matrix.sdk }} --show-sdk-version; cmake --version; } | tee validation-logs/toolchain.log
+      - name: Compile unsigned diagnostic app
+        shell: bash
+        run: |
+          set -o pipefail
+          sh ios/build.sh ${{ matrix.sdk }} 2>&1 | tee validation-logs/build.log
+      - name: Verify executable and bundle
+        run: |
+          set -eu
+          APP="$(find ios/build/${{ matrix.sdk }} -name SkyrimIOS.app -type d -print -quit)"
+          test -n "$APP"
+          sh ios/tools/verify_bundle.sh "$APP" "${{ matrix.sdk }}" | tee validation-logs/bundle.log
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-${{ matrix.sdk }}-logs
+          path: validation-logs/
+          if-no-files-found: warn
+  dxvk:
+    name: DXVK ARM64 static archive
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: bash
+        run: |
+          mkdir -p validation-logs
+          set -o pipefail
+          cmake -S ios -B ios/build/dxvk-check -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DIOS_DXVK_COMPILECHECK=ON \
+            2>&1 | tee validation-logs/configure.log
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build ios/build/dxvk-check --config Release --target dxvk_d3d9 --parallel 2 \
+            2>&1 | tee validation-logs/dxvk.log
+      - name: Verify archive architecture
+        shell: bash
+        run: |
+          set -eu
+          ARCHIVE="$(find ios/build/dxvk-check -name libdxvk_d3d9.a -print -quit)"
+          test -n "$ARCHIVE"
+          xcrun lipo -verify_arch arm64 "$ARCHIVE"
+          xcrun lipo -info "$ARCHIVE" | tee validation-logs/architecture.log
+      - name: Upload DXVK logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxvk-arm64-logs
+          path: validation-logs/
+          if-no-files-found: warn

@@ -1,4 +1,4 @@
-# Skyrim iOS 0.8.0 — Performance & Integration Validation
+# Skyrim iOS 0.9.0 — iOS Validation Build
 
 Unofficial experimental fork of [ttom795/Skyrim_Android](https://github.com/ttom795/Skyrim_Android).
 Preserve upstream and third-party notices. See ../LICENSE.md. No game assets,
@@ -76,6 +76,13 @@ first-run or explicitly selected graphics presets and memory/thermal logs.
 An independent manual DXVK compile check needs no game inputs.
 No real-device measurements or successful game build have been recorded.
 
+## Validation
+The [0.9 validation plan](docs/validation-0.9.md) defines independent host,
+device SDK, simulator SDK and DXVK compile checks. The validation request
+triggers only when its marker changes on main, or via manual dispatch.
+Logs are uploaded; no game binaries are published. Results must be reviewed
+before claiming success.
+
 ## Build
 Requires macOS, Xcode with iOS SDK and CMake 3.22+.
 
@@ -93,8 +100,9 @@ A successful compilation does not establish physical-device compatibility.
 - Validate the compile-only targets and runtime tests on macOS and iPhone.
 - Audit remaining Win32 shims, guest synchronization, generated ARM64 code,
   lifecycle, filesystem paths, memory pressure and actual GPU compatibility.
-- Next: 0.9.0 iOS Validation Build; compile and resolve the diagnostic and DXVK targets first.
+- Next: fix actual validation failures, then test private game linkage and device launch before 1.0.
   Do not distribute proprietary game files or generated code.
+
 
 
 
