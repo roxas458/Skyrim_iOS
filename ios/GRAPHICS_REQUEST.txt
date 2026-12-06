@@ -1,0 +1,1 @@
+0.9.5 — execute synthetic graphics fixture on iOS simulator. Require D3D9 device, exact color readback and 120 successful Present calls; no game code or assets.

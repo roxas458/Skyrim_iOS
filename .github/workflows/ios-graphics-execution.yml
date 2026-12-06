@@ -1,0 +1,54 @@
+name: iOS 0.9.5 Graphics Runtime Validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ios/GRAPHICS_REQUEST.txt]
+permissions:
+  contents: read
+concurrency:
+  group: ios-graphics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  graphics:
+    name: Simulator D3D9 execution and readback
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/MoltenVK
+          ref: 81541f6488c5feeace53867fc8ab612e578766da
+          path: .graphics-deps/MoltenVK
+          persist-credentials: false
+      - name: Build simulator MoltenVK
+        shell: bash
+        run: |
+          mkdir -p graphics-logs
+          set -o pipefail
+          (cd .graphics-deps/MoltenVK && ./fetchDependencies --iossim && make iossim) 2>&1 | tee graphics-logs/moltenvk.log
+      - name: Compile synthetic graphics fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOLTENVK_PACKAGE="$GITHUB_WORKSPACE/.graphics-deps/MoltenVK/Package/Latest/MoltenVK"
+          sh ios/build-integration.sh iphonesimulator SkyrimIOSIntegration 2>&1 | tee graphics-logs/build.log
+      - name: Run real simulator graphics test
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find ios/build/integration-iphonesimulator -name SkyrimIOSIntegration.app -type d -print -quit)"
+          test -n "$APP"
+          EXE="$APP/SkyrimIOSIntegration"
+          xcrun lipo "$EXE" -verify_arch arm64
+          xcrun vtool -show-build "$EXE" | tee graphics-logs/platform.log
+          grep -Eq 'platform[[:space:]]+IOSSIMULATOR$' graphics-logs/platform.log
+          python3 ios/tests/graphics_simulator.py "$APP" graphics-logs 2>&1 | tee graphics-logs/simulator.log
+      - name: Upload diagnostics and synthetic screenshot only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-0.9.5-graphics-evidence
+          path: graphics-logs/
+          if-no-files-found: warn

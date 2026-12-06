@@ -121,3 +121,6 @@ See [local private build](docs/private-build-0.9.3.md). Public CI validates inpu
 
 ## 0.9.4 gameplay test preparation
 See [physical-device test guide](docs/gameplay-testing-0.9.4.md). The private target records local startup and presentation evidence. Public CI tests the writer/parser and device compile-only fixture, not private gameplay. Actual private build and iPhone testing remain required.
+
+## 0.9.5 graphics execution
+See [graphics execution test](docs/graphics-execution-0.9.5.md). The simulator fixture now requires actual graphics readback and presentation, not merely linking. Private game build and device gameplay remain blocked pending local authorized inputs.
