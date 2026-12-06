@@ -146,6 +146,7 @@ static BOOL copyTree(NSURL *src, NSURL *dst, NSUInteger depth, NSError **error) 
     NSURL *saves=[self.saveURL URLByAppendingPathComponent:@"Documents/My Games/Skyrim/Saves" isDirectory:YES];
     return [fm() createDirectoryAtURL:saves withIntermediateDirectories:YES attributes:nil error:error];
 }
++ (BOOL)validateImportedGame:(NSError **)error { return validate(self.gameURL,error); }
 + (NSString *)status {
     NSError *error=nil;
     if (!validate(self.gameURL,&error)) return [NSString stringWithFormat:@"Game data: %@",error.localizedDescription ?: @"not imported"];
@@ -158,7 +159,7 @@ static BOOL copyTree(NSURL *src, NSURL *dst, NSUInteger depth, NSError **error) 
         else if ([ext isEqualToString:@"bsa"]) ++bsa;
     }
     NSString *hash=sha1Prefix(child(self.gameURL,@"TESV.exe",nil));
-    NSString *version=[hash isEqualToString:@"f39aeceb"] ? @"matches known executable fingerprint (prefix)" : @"unverified version";
+    NSString *version=@"unverified version; requires matching build fingerprint";
     return [NSString stringWithFormat:@"Imported: ESM %lu | ESP %lu | BSA %lu\nTESV SHA-1 prefix %@ (%@)",
             (unsigned long)esm,(unsigned long)esp,(unsigned long)bsa,hash,version];
 }

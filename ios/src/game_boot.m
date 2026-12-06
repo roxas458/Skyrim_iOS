@@ -5,6 +5,7 @@
 #include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "game_data.h"
 #include "audio_session.h"
 #include "ios_audio.h"
@@ -49,32 +50,50 @@ static NSString *verify(NSURL *root) {
     }
     return nil;
 }
-static int startup_error(NSString *message) {
-    NSLog(@"Game startup refused: %@",message);
+static void startup_stage(NSString *stage,NSString *message) {
+    NSLog(@"startup: %@: %@",stage,message);
+    NSURL *url=[SkyrimGameData.saveURL URLByAppendingPathComponent:@"startup-result.txt"];
+    NSString *line=[NSString stringWithFormat:@"%@: %@\n",stage,message ?: @""];
+    NSError *error=nil;
+    if(![line writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:&error])
+        NSLog(@"Cannot write startup status: %@",error);
+}
+static int startup_error(NSString *stage,NSString *message) {
+    startup_stage(stage,message);
+#ifndef IOS_STARTUP_FIXTURE
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Skyrim iOS",message.UTF8String,NULL);
+#endif
     return 1;
 }
 int SDL_main(int argc,char **argv) {
     (void)argc;(void)argv;
     @autoreleasepool {
         NSError *error=nil;
-        if(![SkyrimGameData prepareDirectories:&error])return startup_error(error.localizedDescription);
+        if(![SkyrimGameData prepareDirectories:&error])return startup_error(@"rejected:directories",error.localizedDescription);
+        startup_stage(@"checking",@"Validating local installation");
         NSURL *root=SkyrimGameData.gameURL;
         NSURL *save=SkyrimGameData.saveURL;
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSURL *incoming=[docs URLByAppendingPathComponent:@"SkyrimImport" isDirectory:YES];
         if(![NSFileManager.defaultManager fileExistsAtPath:root.path] &&
            [NSFileManager.defaultManager fileExistsAtPath:incoming.path]){
-            if(![SkyrimGameData importFolder:incoming error:&error])return startup_error(error.localizedDescription);
+            if(![SkyrimGameData importFolder:incoming error:&error])return startup_error(@"rejected:import",error.localizedDescription);
         }
+        if(![SkyrimGameData validateImportedGame:&error])
+            return startup_error(@"rejected:data",error.localizedDescription);
         NSString *reason=verify(root);
-        if(reason)return startup_error([reason stringByAppendingString:@"\nImport the matching authorized game files first."]);
+        if(reason)return startup_error(@"rejected:fingerprint",[reason stringByAppendingString:@"\nImport the matching authorized game files first."]);
+#ifdef IOS_STARTUP_FIXTURE
+        // This build is only a negative preflight test and may never enter the game.
+        return startup_error(@"rejected:fixture",@"The startup fixture cannot execute a game");
+#endif
         if(strlen(root.fileSystemRepresentation)>=1024 || strlen(save.fileSystemRepresentation)>=1024)
-            return startup_error(@"App directory path exceeds runtime limit");
+            return startup_error(@"rejected:path",@"App directory path exceeds runtime limit");
         NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
-        if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"Cannot create startup log");
+        if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"rejected:log",@"Cannot create startup log");
         setvbuf(stderr,NULL,_IOLBF,0);
-        fprintf(stderr,"iOS 0.9.0: verified local module fingerprints\n");
+        fprintf(stderr,"iOS 0.9.2: verified local module fingerprints\n");
+        startup_stage(@"verified",@"Game data and module fingerprints passed");
         ios_perf_load(save.fileSystemRepresentation);
         ios_perf_monitor_start();
         [[SkyrimAudioSession shared] startObserving];
@@ -82,7 +101,9 @@ int SDL_main(int argc,char **argv) {
         setenv("DXVK_LOG_PATH",save.fileSystemRepresentation,1);
         setenv("DXVK_STATE_CACHE_PATH",save.fileSystemRepresentation,1);
         char *args[]={(char *)"SkyrimIOSGame",(char *)root.fileSystemRepresentation,(char *)save.fileSystemRepresentation,NULL};
+        startup_stage(@"entering-runtime",@"Calling native Runtime; menu not verified");
         int rc=skyrim_runtime_main(3,args);
+        startup_stage(@"runtime-returned",[NSString stringWithFormat:@"exit=%d",rc]);
         fprintf(stderr,"runtime returned %d\n",rc);
         return rc;
     }

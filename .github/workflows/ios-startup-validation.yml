@@ -1,0 +1,55 @@
+name: iOS 0.9.2 Game Startup Validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ios/STARTUP_REQUEST.txt]
+permissions:
+  contents: read
+concurrency:
+  group: ios-startup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  startup:
+    name: Simulator startup and fail-closed preflight
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/MoltenVK
+          ref: 81541f6488c5feeace53867fc8ab612e578766da
+          path: .startup-deps/MoltenVK
+          persist-credentials: false
+      - name: Build simulator MoltenVK
+        shell: bash
+        run: |
+          mkdir -p startup-logs
+          set -o pipefail
+          (cd .startup-deps/MoltenVK && ./fetchDependencies --iossim && make iossim) 2>&1 | tee startup-logs/moltenvk.log
+      - name: Link actual startup glue and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOLTENVK_PACKAGE="$GITHUB_WORKSPACE/.startup-deps/MoltenVK/Package/Latest/MoltenVK"
+          sh ios/build-integration.sh iphonesimulator SkyrimIOSStartupFixture 2>&1 | tee startup-logs/build.log
+      - name: Verify and execute startup fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find ios/build/integration-iphonesimulator -name SkyrimIOSStartupFixture.app -type d -print -quit)"
+          test -n "$APP"
+          EXE="$APP/SkyrimIOSStartupFixture"
+          plutil -lint "$APP/Info.plist"
+          xcrun lipo "$EXE" -verify_arch arm64
+          xcrun vtool -show-build "$EXE" | tee startup-logs/platform.log
+          grep -Eq 'platform[[:space:]]+IOSSIMULATOR$' startup-logs/platform.log
+          python3 ios/tests/startup_simulator.py "$APP" 2>&1 | tee startup-logs/startup.log
+      - name: Upload logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-0.9.2-startup-logs
+          path: startup-logs/
+          if-no-files-found: warn

@@ -1,0 +1,2 @@
+0.9.2 — startup preflight and simulator execution validation
+Three synthetic negative cases; no original game resources, no real game startup or menu claims.

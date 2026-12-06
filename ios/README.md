@@ -112,3 +112,6 @@ A successful compilation does not establish physical-device compatibility.
 
 ## 0.9.1 integration fixture
 See [Runtime integration](docs/runtime-integration-0.9.1.md). Build #5 passed; the new separate fixture attempts full runtime and MoltenVK linkage with synthetic guest code. Game launch is not verified.
+
+## 0.9.2 startup validation
+See [startup validation](docs/startup-0.9.2.md). The separate simulator fixture checks real startup glue and explicit rejection of missing, invalid, and mismatched synthetic inputs. Real game startup still requires authorized matching inputs.
