@@ -98,7 +98,7 @@ int SDL_main(int argc,char **argv) {
         NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
         if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"rejected:log",@"Cannot create startup log");
         setvbuf(stderr,NULL,_IOLBF,0);
-        fprintf(stderr,"iOS 0.9.4: verified local module fingerprints\n");
+        fprintf(stderr,"iOS 0.9.7: verified local module fingerprints\n");
         startup_stage(@"verified",@"Game data and module fingerprints passed");
         ios_gameplay_event("preflight_verified",1,0);
         ios_perf_load(save.fileSystemRepresentation);

@@ -19,12 +19,13 @@ gen=$(cd "$IOS_GEN_DIR" && pwd)
 library=$(python3 tools/select_moltenvk.py "$MOLTENVK_PACKAGE" "$sdk" library)
 include=$(python3 tools/select_moltenvk.py "$MOLTENVK_PACKAGE" "$sdk" include)
 build="build/private-game-$sdk"
+# Refuse an accidental cached fixture configuration; private inputs stay local.
 mkdir -p "$build/private"
 python3 tools/game_manifest.py --game-dir "$game" --gen-dir "$gen" --record "$IOS_INPUT_RECORD" --out "$build/private/game_manifest.h"
 cmake -S . -B "$build" -G Xcode \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
-  -DSKYRIM_IOS_GAME=ON -DIOS_AUTHORIZED_GAME_INPUTS=ON -DIOS_GAME_DIR="$game" -DIOS_GEN_DIR="$gen" \
+  -DSKYRIM_IOS_GAME=ON -DIOS_NATIVE_COMPILE_FIXTURE=OFF -DIOS_RUNTIME_INTEGRATION=OFF -DIOS_AUTHORIZED_GAME_INPUTS=ON -DIOS_GAME_DIR="$game" -DIOS_GEN_DIR="$gen" \
   -DIOS_INPUT_RECORD="$IOS_INPUT_RECORD" -DIOS_ENABLE_MOLTENVK=ON -DMOLTENVK_LIBRARY="$library" -DMOLTENVK_INCLUDE="$include"
 cmake --build "$build" --config Release --target SkyrimIOSGame --parallel "${IOS_BUILD_JOBS:-2}"
 APP="$build/Release-$sdk/SkyrimIOSGame.app"

@@ -115,7 +115,9 @@ def make_header(root,gen,out,record=None):
     lines += [f'    "{digest(p)}",' for p in paths]
     lines += ["};",""]
     out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text("\n".join(lines),encoding="ascii")
+    content="\n".join(lines)
+    if not out.is_file() or out.read_text(encoding="ascii") != content:
+        out.write_text(content,encoding="ascii")
 
 def main():
     p=argparse.ArgumentParser()

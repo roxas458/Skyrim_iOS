@@ -127,3 +127,6 @@ See [graphics execution test](docs/graphics-execution-0.9.5.md). The simulator f
 
 ## 0.9.6 module compatibility
 See [local module compatibility](docs/module-compatibility-0.9.6.md). Read-only PE inspection and exact local input profiles; no real game execution is implied.
+
+## 0.9.7 native compilation
+See [native compilation preparation](docs/native-compilation-0.9.7.md). Shared private and synthetic target graph, local input revalidation and ARM64 link gate. Actual game-derived source remains a local prerequisite.
