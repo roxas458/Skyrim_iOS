@@ -22,6 +22,6 @@ jobs:
           sh -n ios/tools/verify-private-bundle.sh
       - name: Verify private manifest metadata
         run: |
-          python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.7" and p["CFBundleVersion"]=="16"'
+          python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.8" and p["CFBundleVersion"]=="17"'
       - name: Scope
         run: echo "Preflight tests only. No private inputs, no game compilation, no binary upload."

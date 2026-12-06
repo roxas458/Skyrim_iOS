@@ -6,8 +6,8 @@ case "$sdk" in iphoneos|iphonesimulator) ;; *) exit 2;; esac
 plist="$app/Info.plist"
 plutil -lint "$plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")" = SkyrimIOSGame
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = 0.9.7
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = 16
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = 0.9.8
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = 17
 exe="$app/SkyrimIOSGame"
 xcrun lipo "$exe" -verify_arch arm64
 platform=$(xcrun vtool -show-build "$exe")

@@ -22,7 +22,7 @@ jobs:
           python3 ios/tests/test_native_fixture.py
           sh -n ios/build-game.sh
           sh -n ios/build-native-fixture.sh
-          python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.7" and p["CFBundleVersion"]=="16"'
+          python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.8" and p["CFBundleVersion"]=="17"'
       - uses: actions/checkout@v4
         with:
           repository: KhronosGroup/MoltenVK

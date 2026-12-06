@@ -32,6 +32,10 @@ APP="$build/Release-$sdk/SkyrimIOSGame.app"
 if [ ! -d "$APP" ]; then APP=$(find "$build" -name SkyrimIOSGame.app -type d -print -quit); fi
 test -n "$APP" && test -d "$APP"
 sh tools/verify-private-bundle.sh "$APP" "$sdk"
+if [ "$sdk" = iphoneos ]; then
+  python3 tools/private_ipa.py receipt --app "$APP" --game-dir "$game" --gen-dir "$gen" --record "$IOS_INPUT_RECORD" --out "$build/private/ipa-receipt.json"
+  printf 'Local packaging receipt: %s/%s/private/ipa-receipt.json\\n' "$(pwd)" "$build"
+fi
 printf '\nPrivate unsigned application: %s/%s\n' "$(pwd)" "$APP"
 printf 'Local Xcode project: %s/%s/SkyrimIOS.xcodeproj\n' "$(pwd)" "$build"
 echo "Use authorized local signing in Xcode. No IPA, release upload, or device test is implied."

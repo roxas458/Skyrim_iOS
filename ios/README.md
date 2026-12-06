@@ -130,3 +130,6 @@ See [local module compatibility](docs/module-compatibility-0.9.6.md). Read-only 
 
 ## 0.9.7 native compilation
 See [native compilation preparation](docs/native-compilation-0.9.7.md). Shared private and synthetic target graph, local input revalidation and ARM64 link gate. Actual game-derived source remains a local prerequisite.
+
+## 0.9.8 private IPA packaging
+See [local IPA builder](docs/private-ipa-0.9.8.md). Windows packaging and staged first-launch bundle import; matching private native app and local receipt required. Actual game IPA remains unbuilt.

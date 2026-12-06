@@ -21,7 +21,7 @@ xcrun vtool -show-build "$EXE" | tee "$build/platform.log"
 grep -Eq 'platform[[:space:]]+IOS$' "$build/platform.log"
 plutil -lint "$APP/Info.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = org.skyrimport.ios.nativefixture
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 0.9.7
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 0.9.8
 xcrun nm -gU "$EXE" > "$build/symbols.log"
 for role in exe d3dx9 bink x3da; do
   grep -Eq "[[:space:]]_g_fn_table_$role$" "$build/symbols.log"

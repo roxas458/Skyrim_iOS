@@ -85,6 +85,17 @@ int SDL_main(int argc,char **argv) {
            [NSFileManager.defaultManager fileExistsAtPath:incoming.path]){
             if(![SkyrimGameData importFolder:incoming error:&error])return startup_error(@"rejected:import",error.localizedDescription);
         }
+        // Bundle resources are read-only; stage a private writable installation.
+        // Do not replace an existing installation or saves automatically.
+        NSURL *bundled=[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Game" isDirectory:YES];
+        if(![NSFileManager.defaultManager fileExistsAtPath:root.path] &&
+           [NSFileManager.defaultManager fileExistsAtPath:bundled.path]){
+            NSString *bundleReason=verify(bundled);
+            if(bundleReason)return startup_error(@"rejected:bundle-fingerprint",bundleReason);
+            startup_stage(@"importing-bundle",@"Preparing writable local game data");
+            if(![SkyrimGameData importFolder:bundled error:&error])
+                return startup_error(@"rejected:bundle-import",error.localizedDescription);
+        }
         if(![SkyrimGameData validateImportedGame:&error])
             return startup_error(@"rejected:data",error.localizedDescription);
         NSString *reason=verify(root);
@@ -98,7 +109,7 @@ int SDL_main(int argc,char **argv) {
         NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
         if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"rejected:log",@"Cannot create startup log");
         setvbuf(stderr,NULL,_IOLBF,0);
-        fprintf(stderr,"iOS 0.9.7: verified local module fingerprints\n");
+        fprintf(stderr,"iOS 0.9.8: verified local module fingerprints\n");
         startup_stage(@"verified",@"Game data and module fingerprints passed");
         ios_gameplay_event("preflight_verified",1,0);
         ios_perf_load(save.fileSystemRepresentation);
