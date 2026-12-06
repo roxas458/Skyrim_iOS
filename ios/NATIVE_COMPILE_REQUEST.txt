@@ -1,1 +1,1 @@
-0.9.7 Native Compilation Validation — shared target graph, independent four-module fixture, ARM64 iphoneos
+0.9.7 Native Compilation Validation #2 — include native fixture in static iOS DXVK configuration and C++17 settings
