@@ -6,6 +6,7 @@
 #ifdef SKYRIM_IOS_GAME
 #include "ios_perf.h"
 #include "ios_gameplay.h"
+#include <TargetConditionals.h>
 #endif
 #ifndef __ANDROID__
 #include <fcntl.h>
@@ -22,6 +23,13 @@ void platform_init(void) {
     if (setenv("MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE", "1", 1) != 0)
         rt_fatal("Cannot enable MoltenVK full image view swizzling");
     fprintf(stderr, "iOS graphics: MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE=1\n");
+#if TARGET_OS_SIMULATOR
+    // Experiment: avoid MTLEvent semaphore signaling on the simulator.
+    // CPU completion callbacks retain Vulkan synchronization semantics.
+    if (setenv("MVK_CONFIG_VK_SEMAPHORE_SUPPORT_STYLE", "3", 1) != 0)
+        rt_fatal("Cannot configure simulator Vulkan semaphore style");
+    fprintf(stderr, "iOS simulator: MVK_CONFIG_VK_SEMAPHORE_SUPPORT_STYLE=3\n");
+#endif
 #endif
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)

@@ -11,6 +11,29 @@ BUNDLE="org.skyrimport.ios.integration"
 def sim(*args):
     return subprocess.check_output(["xcrun","simctl",*map(str,args)],text=True).strip()
 
+def collect_failure_diagnostics(uid,logs,started):
+    # Collect only this synthetic app's reports before uninstalling.
+    roots=[pathlib.Path.home()/"Library"/"Logs"/"DiagnosticReports",
+           pathlib.Path.home()/"Library"/"Developer"/"CoreSimulator"/"Devices"/uid/"data"/"Library"/"Logs"/"CrashReporter"]
+    for root in roots:
+        if root.is_dir():
+            for source in root.rglob("SkyrimIOSIntegration*"):
+                try:
+                    if source.is_file() and source.suffix in (".ips",".crash") and source.stat().st_mtime>=started-5:
+                        shutil.copy2(source,logs/source.name)
+                        print("Crash report:",source.name,flush=True)
+                except OSError as e:
+                    print("Crash report copy failed:",e,flush=True)
+    try:
+        with (logs/"simulator-app.log").open("w") as out:
+            subprocess.run(["xcrun","simctl","spawn",uid,"log","show","--last","5m","--style","compact",
+                            "--predicate",'process == "SkyrimIOSIntegration" OR (eventMessage CONTAINS[c] "org.skyrimport.ios.integration")'],
+                           stdout=out,stderr=subprocess.STDOUT,timeout=45,check=False)
+        print("--- simulator-app.log (tail) ---",flush=True)
+        print((logs/"simulator-app.log").read_text(errors="replace")[-8000:],flush=True)
+    except (OSError,subprocess.TimeoutExpired) as e:
+        print("Simulator log collection unavailable:",e,flush=True)
+
 def main():
     app=pathlib.Path(sys.argv[1]).resolve()
     logs=pathlib.Path(sys.argv[2]).resolve()
@@ -29,6 +52,8 @@ def main():
     data=pathlib.Path(sim("get_app_container",uid,BUNDLE,"data"))
     folder=data/"Library"/"Application Support"/"SkyrimIOS"/"Integration"
     result=folder/"graphics-result.json"
+    started=time.time()
+    passed=False
     try:
         launch=sim("launch",uid,BUNDLE)
         print(launch,flush=True)
@@ -48,12 +73,15 @@ def main():
                         raise RuntimeError("Graphics fixture did not pass all checks")
                     subprocess.run(["xcrun","simctl","io",uid,"screenshot",str(logs/"synthetic-frame.png")],check=True,timeout=10)
                     print("PASS: synthetic dispatch, D3D9 device, color readback and 120 Present calls",flush=True)
+                    passed=True
                     return
             if subprocess.run(["kill","-0",str(pid)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0:
                 raise RuntimeError(f"Fixture exited before terminal result; last status: {last_status}")
             time.sleep(1)
         raise TimeoutError("No terminal graphics result; inspect last recorded phase and DXVK logs")
     finally:
+        if not passed:
+            collect_failure_diagnostics(uid,logs,started)
         if folder.is_dir():
             for source in folder.glob("*"):
                 if source.is_file() and (source.suffix==".log" or source.name=="graphics-result.json"):

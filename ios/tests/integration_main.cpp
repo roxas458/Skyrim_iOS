@@ -103,11 +103,16 @@ int SDL_main(int argc,char **argv) {
                             bool stop=false;
                             while(SDL_PollEvent(&e))if(e.type==SDL_QUIT||e.type==SDL_APP_WILLENTERBACKGROUND)stop=true;
                             if(stop){hr=E_FAIL;break;}
+                            phase="clear";
+                            if(i<5||i%15==0)write_status("running",phase,hr);
                             hr=device->Clear(0,nullptr,D3DCLEAR_TARGET,D3DCOLOR_XRGB(24,80,(i==119)?160:(i*2)%255),1.0f,0);
                             if(FAILED(hr))break;
+                            phase="present";
+                            if(i<5||i%15==0)write_status("running",phase,hr);
                             hr=device->Present(nullptr,nullptr,nullptr,nullptr);
                             if(FAILED(hr))break;
                             ++presented;
+                            if(i<5||i%15==0)write_status("running","present_returned",hr);
                         }
                     }
                 }
