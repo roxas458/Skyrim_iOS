@@ -1,1 +1,2 @@
 0.9.3 — private build preflight tests, local-only build tooling. No game inputs or binary distribution in public CI.
+0.9.6 Universal Game Module Compatibility — synthetic preflight

@@ -5,7 +5,7 @@ import argparse
 import hashlib
 import json
 import pathlib
-import struct
+from pe_compat import PE32, TARGET_VERSION
 import sys
 
 MODULES = ("exe", "d3dx9", "bink", "x3da")
@@ -19,17 +19,29 @@ def digest(path):
     return h.hexdigest()
 
 def validate_pe(path):
-    with path.open("rb") as f:
-        h = f.read(64)
-        if len(h) != 64 or h[:2] != b"MZ":
-            raise ValueError(f"{path.name}: expected PE32")
-        offset = struct.unpack_from("<I", h, 60)[0]
-        if offset < 64 or offset > 1024 * 1024:
-            raise ValueError(f"{path.name}: invalid PE header")
-        f.seek(offset)
-        h = f.read(26)
-        if len(h) != 26 or h[:4] != b"PE\0\0" or h[4:6] != b"L\x01" or h[24:26] != b"\x0b\x01":
-            raise ValueError(f"{path.name}: expected x86 PE32")
+    return PE32(path).report()
+
+def compatibility_profile(paths):
+    reports = {}
+    local_names = {p.name.lower() for p in paths[1:]}
+    for index, path in enumerate(paths):
+        report = validate_pe(path)
+        if report["dll"] != (index != 0):
+            raise ValueError(f"{path.name}: incorrect EXE/DLL image type")
+        if index == 0:
+            versions = {tuple(v["file_version"]) for v in report["versions"]}
+            if versions != {TARGET_VERSION}:
+                raise ValueError(f"{path.name}: expected unambiguous file version 1.9.32.0; found {sorted(versions)}")
+        report["sha256"] = digest(path)
+        report["local_imports"] = sorted(set(report["imports"]) & local_names)
+        report["external_imports"] = sorted(set(report["imports"]) - local_names)
+        reports[MODULES[index]] = {"filename": path.name, **report}
+    fingerprint = hashlib.sha256(json.dumps(
+        {role: value["sha256"] for role, value in reports.items()},
+        sort_keys=True).encode("ascii")).hexdigest()
+    return {"schema": 1, "profile_id": fingerprint, "target_version": "1.9.32.0",
+            "status": "format_checked_not_runtime_validated",
+            "modules": reports}
 
 def selected(root):
     # Match the existing runtime loader's precedence. Files must be supplied
@@ -43,9 +55,7 @@ def selected(root):
         if not path.is_file():
             raise ValueError(f"Missing normalized module {name}")
         paths.append(path)
-    for p in paths:
-        validate_pe(p)
-    return paths
+    return [checked_file(p) for p in paths]
 
 def check_generated(gen):
     for module in MODULES:
@@ -77,7 +87,7 @@ def input_snapshot(root,gen):
     check_assets(root)
     sources=sorted(p for p in gen.iterdir() if p.suffix in (".c",".h"))
     if not sources: raise ValueError("Missing generated source")
-    return {"schema":1,"modules":{p.name:digest(checked_file(p)) for p in paths},
+    return {"schema":2,"profile":compatibility_profile(paths),"modules":{p.name:digest(checked_file(p)) for p in paths},
             "sources":{p.name:digest(checked_file(p)) for p in sources}}
 
 def record_snapshot(root,gen,record):
@@ -99,6 +109,7 @@ def make_header(root,gen,out,record=None):
     check_generated(gen)
     paths=selected(root)
     if record is not None: verify_snapshot(root,gen,record)
+    else: compatibility_profile(paths)
     lines=["#pragma once","/* Local input fingerprint; not proof of game version or generation provenance. */",
            "static const char *const ios_game_hashes[4] = {"]
     lines += [f'    "{digest(p)}",' for p in paths]
@@ -109,12 +120,20 @@ def make_header(root,gen,out,record=None):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--game-dir",type=pathlib.Path,required=True)
-    p.add_argument("--gen-dir",type=pathlib.Path,required=True)
+    p.add_argument("--gen-dir",type=pathlib.Path)
+    p.add_argument("--inspect",action="store_true",help="Report local PE compatibility without generated code")
     p.add_argument("--out",type=pathlib.Path)
-    p.add_argument("--record",type=pathlib.Path,required=True)
+    p.add_argument("--record",type=pathlib.Path)
     p.add_argument("--record-inputs",action="store_true")
     a=p.parse_args()
     try:
+        if a.inspect:
+            if a.record_inputs or a.out or a.record or a.gen_dir:
+                raise ValueError("Inspection cannot be combined with build or record options")
+            print(json.dumps(compatibility_profile(selected(a.game_dir)),indent=2,sort_keys=True))
+            return
+        if a.gen_dir is None or a.record is None:
+            raise ValueError("--gen-dir and --record are required for private build operations")
         if a.record_inputs:
             if a.out is not None: raise ValueError("Record mode does not produce a header")
             record_snapshot(a.game_dir,a.gen_dir,a.record)

@@ -1,5 +1,5 @@
 import pathlib
-import struct
+from pe_fixture import synthetic_pe
 import tempfile
 import unittest
 import sys
@@ -15,9 +15,8 @@ class PrivateBuildTests(unittest.TestCase):
         for mod in gm.MODULES:
             for name in (f"{mod}_table.c",f"funcs_{mod}.h",f"{mod}_00.c"):
                 (self.gen/name).write_text("/* synthetic test only */\n")
-        pe=bytearray(128);pe[:2]=b"MZ";struct.pack_into("<I",pe,60,64)
-        pe[64:68]=b"PE\0\0";pe[68:70]=b"L\x01";pe[88:90]=b"\x0b\x01"
-        for name in ("TESV.exe",)+gm.DLLS:(self.root/name).write_bytes(pe)
+        for name in ("TESV.exe",)+gm.DLLS:
+            (self.root/name).write_bytes(synthetic_pe(dll=name!="TESV.exe"))
         data=self.root/"Data";data.mkdir()
         (data/"Skyrim.esm").write_bytes(b"TES4")
         for name in ("Misc","Meshes","Textures"):(data/f"Skyrim - {name}.bsa").write_bytes(b"BSA\0")

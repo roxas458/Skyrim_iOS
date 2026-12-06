@@ -124,3 +124,6 @@ See [physical-device test guide](docs/gameplay-testing-0.9.4.md). The private ta
 
 ## 0.9.5 graphics execution
 See [graphics execution test](docs/graphics-execution-0.9.5.md). The simulator fixture now requires actual graphics readback and presentation, not merely linking. Private game build and device gameplay remain blocked pending local authorized inputs.
+
+## 0.9.6 module compatibility
+See [local module compatibility](docs/module-compatibility-0.9.6.md). Read-only PE inspection and exact local input profiles; no real game execution is implied.
