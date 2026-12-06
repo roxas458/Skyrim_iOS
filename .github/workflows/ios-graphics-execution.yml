@@ -19,7 +19,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: KhronosGroup/MoltenVK
-          ref: 81541f6488c5feeace53867fc8ab612e578766da
+          # Upstream PR #2361: fix iOS Simulator unsupported Metal formats.
+          ref: f79ab2a29ec2da87069f389604cc02f32510f69d
           path: .graphics-deps/MoltenVK
           persist-credentials: false
       - name: Build simulator MoltenVK

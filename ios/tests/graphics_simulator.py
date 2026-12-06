@@ -30,10 +30,16 @@ def main():
     folder=data/"Library"/"Application Support"/"SkyrimIOS"/"Integration"
     result=folder/"graphics-result.json"
     try:
-        print(sim("launch",uid,BUNDLE),flush=True)
+        launch=sim("launch",uid,BUNDLE)
+        print(launch,flush=True)
+        pid=int(launch.rsplit(":",1)[1].strip())
+        last_status=None
         for _ in range(180):
             if result.exists():
                 status=json.loads(result.read_text())
+                if status!=last_status:
+                    print("Graphics progress:",json.dumps(status),flush=True)
+                    last_status=status
                 if status.get("state") in ("passed","failed"):
                     print(json.dumps(status,indent=2),flush=True)
                     if (status.get("state")!="passed" or status.get("phase")!="complete"
@@ -43,6 +49,8 @@ def main():
                     subprocess.run(["xcrun","simctl","io",uid,"screenshot",str(logs/"synthetic-frame.png")],check=True,timeout=10)
                     print("PASS: synthetic dispatch, D3D9 device, color readback and 120 Present calls",flush=True)
                     return
+            if subprocess.run(["kill","-0",str(pid)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0:
+                raise RuntimeError(f"Fixture exited before terminal result; last status: {last_status}")
             time.sleep(1)
         raise TimeoutError("No terminal graphics result; inspect last recorded phase and DXVK logs")
     finally:
@@ -50,6 +58,9 @@ def main():
             for source in folder.glob("*"):
                 if source.is_file() and (source.suffix==".log" or source.name=="graphics-result.json"):
                     shutil.copy2(source,logs/source.name)
+                    if source.name=="graphics-result.json" or source.suffix==".log":
+                        print(f"--- {source.name} (tail) ---",flush=True)
+                        print(source.read_text(errors="replace")[-5000:],flush=True)
         subprocess.run(["xcrun","simctl","terminate",uid,BUNDLE],check=False)
         subprocess.run(["xcrun","simctl","uninstall",uid,BUNDLE],check=False)
 if __name__=="__main__":main()

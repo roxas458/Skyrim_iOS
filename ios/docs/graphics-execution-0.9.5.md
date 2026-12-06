@@ -21,3 +21,7 @@ hosted runner. Such failures must be investigated, not treated as pass.
 The actual private build still requires authorized matching original
 modules, generated sources and Xcode; a signed physical-device game
 test is required before claiming a playable release.
+
+## Simulator retry #2
+Run 47613700687 compiled and launched, passed synthetic dispatch, then aborted at Direct3D initialization. Artifact 15973710348 contains the Metal assertion `MTLPixelFormatInvalid is not supported on this device`. This matches MoltenVK issue #2353, fixed by upstream PR #2361 (merged 2024-10-11). Pin the upstream merge f79ab2a29ec2da87069f389604cc02f32510f69d for this simulator workflow; other workflows retain their original pin. Report phase changes and process exit and print diagnostic tails. The exact readback and 120 Present requirements remain unchanged. No actual success claimed until the retry passes.
+https://github.com/KhronosGroup/MoltenVK/pull/2361

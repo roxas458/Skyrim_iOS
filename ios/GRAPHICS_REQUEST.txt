@@ -1,1 +1,1 @@
-0.9.5 — execute synthetic graphics fixture on iOS simulator. Require D3D9 device, exact color readback and 120 successful Present calls; no game code or assets.
+0.9.5 #2 — retry with upstream MoltenVK PR #2361 merge f79ab2a29ec2da87069f389604cc02f32510f69d. Prior run 47613700687 aborted in Metal simulator unsupported pixel format. Keep device, exact readback and 120 Present requirements.
