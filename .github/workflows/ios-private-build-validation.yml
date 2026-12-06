@@ -1,4 +1,4 @@
-name: iOS 0.9.4 Private Build Preflight
+name: iOS 0.9.8.3 Game Input Compatibility Review
 on:
   workflow_dispatch:
   push:
@@ -16,6 +16,7 @@ jobs:
         run: |
           python3 ios/tests/test_game_manifest.py
           python3 ios/tests/test_private_build.py
+          python3 ios/tests/test_input_review.py
       - name: Verify shell syntax
         run: |
           sh -n ios/build-game.sh

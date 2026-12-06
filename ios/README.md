@@ -139,3 +139,6 @@ See [generation integration](docs/generation-integration-0.9.8.1.md). Portable r
 
 ## 0.9.8.2 private generation
 See [private generation workflow](docs/private-generation-0.9.8.2.md). Local reviewed input gate, generated table validation and private build record. Real game input approval, compilation and execution remain pending.
+
+## 0.9.8.3 input compatibility review
+See [read-only input review](docs/input-review-0.9.8.3.md). Reference comparison and explicit separation of format checks from real input approval. No real-game approval is issued.
