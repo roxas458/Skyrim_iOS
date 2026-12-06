@@ -3,6 +3,7 @@
 Does not generate, modify, unpack, or download game executables."""
 import argparse
 import hashlib
+import json
 import pathlib
 import struct
 import sys
@@ -53,9 +54,51 @@ def check_generated(gen):
         if not list(gen.glob(f"{module}_[0-9]*.c")):
             raise ValueError(f"No generated translation units for {module}")
 
-def make_header(root,gen,out):
+def checked_file(p):
+    if p.is_symlink() or not p.is_file():
+        raise ValueError(f"Expected regular local file: {p.name}")
+    return p
+
+def check_assets(root):
+    data=root/"Data"
+    if not data.is_dir() or data.is_symlink():
+        raise ValueError("Missing or linked Data directory")
+    for name,magic in (("Skyrim.esm",b"TES4"),)+tuple(
+            (f"Skyrim - {name}.bsa",b"BSA\0") for name in ("Misc","Meshes","Textures")):
+        with checked_file(data/name).open("rb") as f:
+            if f.read(4)!=magic:
+                raise ValueError(f"Invalid asset header: {name}")
+
+def input_snapshot(root,gen):
+    # This records developer-attested matching inputs, not verified generation
+    # provenance, a game-version guarantee, or proof of authorization.
     check_generated(gen)
     paths=selected(root)
+    check_assets(root)
+    sources=sorted(p for p in gen.iterdir() if p.suffix in (".c",".h"))
+    if not sources: raise ValueError("Missing generated source")
+    return {"schema":1,"modules":{p.name:digest(checked_file(p)) for p in paths},
+            "sources":{p.name:digest(checked_file(p)) for p in sources}}
+
+def record_snapshot(root,gen,record):
+    if record.exists(): raise ValueError("Record exists; choose a fresh path for a new authorized input set")
+    snapshot=input_snapshot(root,gen)
+    record.parent.mkdir(parents=True,exist_ok=True)
+    with record.open("x",encoding="ascii") as f:
+        json.dump(snapshot,f,indent=2,sort_keys=True)
+        f.write("\n")
+
+def verify_snapshot(root,gen,record):
+    if not record.is_file(): raise ValueError("Missing local input record")
+    expected=json.loads(record.read_text(encoding="ascii"))
+    if expected!=input_snapshot(root,gen):
+        raise ValueError("Local inputs or generated sources changed since recording; review matching source set")
+    return expected
+
+def make_header(root,gen,out,record=None):
+    check_generated(gen)
+    paths=selected(root)
+    if record is not None: verify_snapshot(root,gen,record)
     lines=["#pragma once","/* Local input fingerprint; not proof of game version or generation provenance. */",
            "static const char *const ios_game_hashes[4] = {"]
     lines += [f'    "{digest(p)}",' for p in paths]
@@ -67,8 +110,18 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--game-dir",type=pathlib.Path,required=True)
     p.add_argument("--gen-dir",type=pathlib.Path,required=True)
-    p.add_argument("--out",type=pathlib.Path,required=True)
+    p.add_argument("--out",type=pathlib.Path)
+    p.add_argument("--record",type=pathlib.Path,required=True)
+    p.add_argument("--record-inputs",action="store_true")
     a=p.parse_args()
-    try: make_header(a.game_dir,a.gen_dir,a.out)
+    try:
+        if a.record_inputs:
+            if a.out is not None: raise ValueError("Record mode does not produce a header")
+            record_snapshot(a.game_dir,a.gen_dir,a.record)
+            print("Local input snapshot recorded; not proof of game compatibility")
+        else:
+            if a.out is None: raise ValueError("--out is required for build verification")
+            make_header(a.game_dir,a.gen_dir,a.out,a.record)
+            print("Local input snapshot verified")
     except (OSError,ValueError) as e: sys.exit(f"Game preflight: {e}")
 if __name__=="__main__": main()

@@ -7,10 +7,14 @@ if(NOT IOS_AUTHORIZED_GAME_INPUTS)
 endif()
 set(IOS_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../gen" CACHE PATH "Local generated source")
 set(IOS_GAME_DIR "" CACHE PATH "Matching authorized local game input directory")
+set(IOS_INPUT_RECORD "" CACHE FILEPATH "Local developer-attested input snapshot")
+if(NOT EXISTS "${IOS_INPUT_RECORD}")
+  message(FATAL_ERROR "Record and review authorized matching input files before building")
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(manifest "${CMAKE_CURRENT_BINARY_DIR}/private/game_manifest.h")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game_manifest.py"
-  --game-dir "${IOS_GAME_DIR}" --gen-dir "${IOS_GEN_DIR}" --out "${manifest}"
+  --game-dir "${IOS_GAME_DIR}" --gen-dir "${IOS_GEN_DIR}" --record "${IOS_INPUT_RECORD}" --out "${manifest}"
   RESULT_VARIABLE preflight)
 if(NOT preflight EQUAL 0)
   message(FATAL_ERROR "Local game source and input preflight failed")
@@ -43,8 +47,8 @@ set_target_properties(SkyrimIOSGame PROPERTIES C_STANDARD 11 C_EXTENSIONS ON CXX
   XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.skyrimport.ios"
-  XCODE_ATTRIBUTE_MARKETING_VERSION "0.9.2"
-  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 11)
+  XCODE_ATTRIBUTE_MARKETING_VERSION "0.9.3"
+  XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 12)
 target_link_libraries(SkyrimIOSGame PRIVATE SDL2::SDL2main SDL2::SDL2-static dxvk_d3d9
   "${MOLTENVK_LIBRARY}" c++ ${UIKIT} ${FOUNDATION} ${METAL} ${QUARTZCORE}
   ${AVFOUNDATION} ${GAMECONTROLLER})

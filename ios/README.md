@@ -115,3 +115,6 @@ See [Runtime integration](docs/runtime-integration-0.9.1.md). Build #5 passed; t
 
 ## 0.9.2 startup validation
 See [startup validation](docs/startup-0.9.2.md). The separate simulator fixture checks real startup glue and explicit rejection of missing, invalid, and mismatched synthetic inputs. Real game startup still requires authorized matching inputs.
+
+## 0.9.3 private build
+See [local private build](docs/private-build-0.9.3.md). Public CI validates input-record and metadata logic only; private game inputs and output never enter the public workflow. Actual private game build remains unverified.
