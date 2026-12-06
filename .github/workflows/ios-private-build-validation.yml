@@ -1,4 +1,4 @@
-name: iOS 0.9.8.4 Runtime Compatibility Validation
+name: iOS 0.9.8.5 Private Build Environment
 on:
   workflow_dispatch:
   push:
@@ -18,14 +18,29 @@ jobs:
           python3 ios/tests/test_private_build.py
           python3 ios/tests/test_input_review.py
           python3 ios/tests/test_runtime_readiness.py
+          python3 ios/tests/test_private_environment.py
       - name: Execute host runtime ABI fixture
         run: sh ios/tests/run-host-tests.sh
       - name: Verify shell syntax
         run: |
           sh -n ios/build-game.sh
+          sh -n ios/prepare-private-mac.sh
           sh -n ios/tools/verify-private-bundle.sh
       - name: Verify private manifest metadata
         run: |
           python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.8" and p["CFBundleVersion"]=="17"'
       - name: Scope
         run: echo "Host ABI and preflight tests only. No private inputs, no game compilation, no binary upload."
+  mac-toolchain:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate environment checks on macOS
+        run: python3 ios/tests/test_private_environment.py
+      - name: Verify installed Xcode and device SDK
+        run: python3 ios/tools/private_environment.py --require-toolchain
+      - name: Verify setup syntax
+        run: sh -n ios/prepare-private-mac.sh
+      - name: Scope
+        run: echo "Public toolchain check only. No private inputs or dependency compilation."

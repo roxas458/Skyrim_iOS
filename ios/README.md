@@ -145,3 +145,6 @@ See [read-only input review](docs/input-review-0.9.8.3.md). Reference comparison
 
 ## 0.9.8.4 runtime compatibility
 See [runtime compatibility scope](docs/runtime-compatibility-0.9.8.4.md). Actual host dispatcher and import resolver exercised on independent functions. No original PE loader or game execution is validated.
+
+## 0.9.8.5 private build environment
+See [private build environment](docs/private-environment-0.9.8.5.md). Windows tool inventory and trusted Mac public dependency setup, independently of any game input. Actual private host provisioning, compatibility and game execution remain pending.

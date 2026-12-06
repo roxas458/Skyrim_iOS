@@ -26,3 +26,10 @@ android/app/.cxx/
 android/local.properties
 tools/__pycache__/
 desktop/build/
+
+# Local private output and Python caches (not a substitute for keeping inputs outside git)
+*.ipa
+*.app/
+__pycache__/
+/private-build/
+/private-inputs.json

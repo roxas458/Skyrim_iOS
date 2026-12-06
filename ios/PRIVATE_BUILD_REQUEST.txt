@@ -1,1 +1,1 @@
-0.9.8.4 Runtime Compatibility Validation — independent host ABI, import failure and readiness tests
+0.9.8.5 Private Build Environment — host toolchain tests and public dependency preparation
