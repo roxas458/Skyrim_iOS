@@ -16,6 +16,13 @@ static int g_frames;
 static void load_key_script(void);
 
 void platform_init(void) {
+#ifdef SKYRIM_IOS_GAME
+    // DXVK's dummy image views require arbitrary component mappings.
+    // Configure MoltenVK before SDL initializes Vulkan or creates a surface.
+    if (setenv("MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE", "1", 1) != 0)
+        rt_fatal("Cannot enable MoltenVK full image view swizzling");
+    fprintf(stderr, "iOS graphics: MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE=1\n");
+#endif
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
         rt_fatal("SDL_Init: %s", SDL_GetError());

@@ -1,1 +1,1 @@
-0.9.5 #2 — retry with upstream MoltenVK PR #2361 merge f79ab2a29ec2da87069f389604cc02f32510f69d. Prior run 47613700687 aborted in Metal simulator unsupported pixel format. Keep device, exact readback and 120 Present requirements.
+0.9.5 #3 — enable MoltenVK full image view swizzle before SDL/Vulkan initialization. Run 47621801245 successfully created VkDevice but DXVK dummy image view failed with VK_ERROR_FEATURE_NOT_PRESENT. Keep exact readback and 120 Present criteria.
