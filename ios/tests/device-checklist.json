@@ -1,0 +1,11 @@
+{
+  "main_menu": null,
+  "new_game_loaded": null,
+  "movement_camera": null,
+  "interaction": null,
+  "audio": null,
+  "save_reload": null,
+  "background_resume": null,
+  "ten_minute_session": null,
+  "no_unexpected_exit": null
+}

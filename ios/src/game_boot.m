@@ -11,6 +11,7 @@
 #include "ios_audio.h"
 #include "game_manifest.h"
 #include "ios_perf.h"
+#include "ios_gameplay.h"
 #import "perf_monitor.h"
 
 extern int skyrim_runtime_main(int argc,char **argv);
@@ -60,6 +61,7 @@ static void startup_stage(NSString *stage,NSString *message) {
 }
 static int startup_error(NSString *stage,NSString *message) {
     startup_stage(stage,message);
+    ios_gameplay_event("startup_rejected",1,0);
 #ifndef IOS_STARTUP_FIXTURE
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Skyrim iOS",message.UTF8String,NULL);
 #endif
@@ -71,6 +73,10 @@ int SDL_main(int argc,char **argv) {
         NSError *error=nil;
         if(![SkyrimGameData prepareDirectories:&error])return startup_error(@"rejected:directories",error.localizedDescription);
         startup_stage(@"checking",@"Validating local installation");
+#ifndef IOS_STARTUP_FIXTURE
+        if(!ios_gameplay_begin(SkyrimGameData.saveURL.fileSystemRepresentation))
+            return startup_error(@"rejected:telemetry",@"Cannot create local gameplay evidence log");
+#endif
         NSURL *root=SkyrimGameData.gameURL;
         NSURL *save=SkyrimGameData.saveURL;
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
@@ -92,8 +98,9 @@ int SDL_main(int argc,char **argv) {
         NSURL *log=[save URLByAppendingPathComponent:@"startup.log"];
         if(!freopen(log.fileSystemRepresentation,"w",stderr))return startup_error(@"rejected:log",@"Cannot create startup log");
         setvbuf(stderr,NULL,_IOLBF,0);
-        fprintf(stderr,"iOS 0.9.3: verified local module fingerprints\n");
+        fprintf(stderr,"iOS 0.9.4: verified local module fingerprints\n");
         startup_stage(@"verified",@"Game data and module fingerprints passed");
+        ios_gameplay_event("preflight_verified",1,0);
         ios_perf_load(save.fileSystemRepresentation);
         ios_perf_monitor_start();
         [[SkyrimAudioSession shared] startObserving];
@@ -103,6 +110,7 @@ int SDL_main(int argc,char **argv) {
         char *args[]={(char *)"SkyrimIOSGame",(char *)root.fileSystemRepresentation,(char *)save.fileSystemRepresentation,NULL};
         startup_stage(@"entering-runtime",@"Calling native Runtime; menu not verified");
         int rc=skyrim_runtime_main(3,args);
+        ios_gameplay_end(rc);
         startup_stage(@"runtime-returned",[NSString stringWithFormat:@"exit=%d",rc]);
         fprintf(stderr,"runtime returned %d\n",rc);
         return rc;

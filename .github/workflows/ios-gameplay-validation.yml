@@ -1,0 +1,58 @@
+name: iOS 0.9.4 Gameplay Test Preparation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ios/GAMEPLAY_REQUEST.txt]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test local telemetry writer and evidence parser
+        run: |
+          work=$(mktemp -d)
+          cc -std=c11 -Wall -Wextra -Werror -I runtime runtime/ios_gameplay.c ios/tests/gameplay_events_test.c -pthread -o "$work/test"
+          "$work/test" "$work"
+          python3 ios/tests/test_gameplay_report.py
+          python3 ios/tests/test_private_build.py
+          sh -n ios/build-game.sh
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/MoltenVK
+          ref: 81541f6488c5feeace53867fc8ab612e578766da
+          path: .gameplay-deps/MoltenVK
+          persist-credentials: false
+      - name: Build device MoltenVK
+        shell: bash
+        run: |
+          mkdir -p gameplay-logs
+          set -o pipefail
+          (cd .gameplay-deps/MoltenVK && ./fetchDependencies --ios && make ios) 2>&1 | tee gameplay-logs/moltenvk.log
+      - name: Compile updated Runtime and startup glue for ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOLTENVK_PACKAGE="$GITHUB_WORKSPACE/.gameplay-deps/MoltenVK/Package/Latest/MoltenVK"
+          sh ios/build-integration.sh iphoneos SkyrimIOSStartupFixture 2>&1 | tee gameplay-logs/build.log
+          APP="$(find ios/build/integration-iphoneos -name SkyrimIOSStartupFixture.app -type d -print -quit)"
+          test -n "$APP"
+          xcrun lipo "$APP/SkyrimIOSStartupFixture" -verify_arch arm64
+          xcrun vtool -show-build "$APP/SkyrimIOSStartupFixture" | tee gameplay-logs/platform.log
+          grep -Eq 'platform[[:space:]]+IOS$' gameplay-logs/platform.log
+          echo "Compile-only fixture; no private game, no device gameplay executed."
+      - name: Upload logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gameplay-preparation-logs
+          path: gameplay-logs/
+          if-no-files-found: warn

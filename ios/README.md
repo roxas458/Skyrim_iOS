@@ -118,3 +118,6 @@ See [startup validation](docs/startup-0.9.2.md). The separate simulator fixture 
 
 ## 0.9.3 private build
 See [local private build](docs/private-build-0.9.3.md). Public CI validates input-record and metadata logic only; private game inputs and output never enter the public workflow. Actual private game build remains unverified.
+
+## 0.9.4 gameplay test preparation
+See [physical-device test guide](docs/gameplay-testing-0.9.4.md). The private target records local startup and presentation evidence. Public CI tests the writer/parser and device compile-only fixture, not private gameplay. Actual private build and iPhone testing remain required.

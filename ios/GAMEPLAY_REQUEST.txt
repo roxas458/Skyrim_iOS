@@ -1,0 +1,2 @@
+0.9.4 — device gameplay test preparation
+CI tests telemetry and compiles the startup fixture only. Physical iPhone and original game tests are pending.

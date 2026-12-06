@@ -3,6 +3,9 @@
  * directory at runtime; nothing from it is embedded in the build. */
 #define _GNU_SOURCE
 #include "game.h"
+#ifdef SKYRIM_IOS_GAME
+#include "ios_gameplay.h"
+#endif
 #include "rt.h"
 #include "rt_table.h"
 #ifdef SKYRIM_IOS
@@ -448,8 +451,14 @@ int main(int argc, char **argv) {
     /* keep the null page inaccessible to catch null derefs */
     mprotect(MEM, 0x10000, PROT_NONE);
 #endif
+    #ifdef SKYRIM_IOS_GAME
+    ios_gameplay_event("guest_memory",1,0);
+    #endif
     LOG("startup: initializing Win32 shims");
     rt_init_shims();
+#ifdef SKYRIM_IOS_GAME
+    ios_gameplay_event("shims_ready",1,0);
+#endif
     { extern void rt_watchdog_start(void); rt_watchdog_start(); }
     /* dxvk writes its pipeline state cache to the working directory; keep the game folder clean */
     if (!getenv("DXVK_STATE_CACHE_PATH")) setenv("DXVK_STATE_CACHE_PATH", g_save_dir, 1);
@@ -461,6 +470,9 @@ int main(int argc, char **argv) {
     extern void platform_init(void);
     LOG("startup: initializing SDL/Vulkan platform");
     platform_init();
+#ifdef SKYRIM_IOS_GAME
+    ios_gameplay_event("platform_ready",1,0);
+#endif
 #ifdef GAME_SKYRIM
     {
         extern void skyrim_seed_prefs(int, int);
@@ -483,6 +495,9 @@ int main(int argc, char **argv) {
         dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]);
     LOG("startup: loading game image");
     load_pe(GAME_EXE, 0, GAME_EXE);
+#ifdef SKYRIM_IOS_GAME
+    ios_gameplay_event("modules_loaded",ndll+1,0);
+#endif
     extern void touch_setup_guest(void);
     touch_setup_guest();
     { extern void hud_screen_setup_guest(void); hud_screen_setup_guest(); }
@@ -495,6 +510,9 @@ int main(int argc, char **argv) {
     c->r[4] -= 4;
     M32(c->r[4]) = 0;
     LOG("startup: entering statically recompiled guest entrypoint %08x", g_entry);
+    #ifdef SKYRIM_IOS_GAME
+    ios_gameplay_event("guest_entry",1,0);
+    #endif
     rt_call(c, g_entry);
     LOG("entry returned eax=%u", c->r[0]);
     return (int)c->r[0];
