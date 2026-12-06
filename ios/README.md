@@ -136,3 +136,6 @@ See [local IPA builder](docs/private-ipa-0.9.8.md). Windows packaging and staged
 
 ## 0.9.8.1 generation integration
 See [generation integration](docs/generation-integration-0.9.8.1.md). Portable runner and actual discovery/lifting smoke test with independent synthetic files. Real game generation remains unverified.
+
+## 0.9.8.2 private generation
+See [private generation workflow](docs/private-generation-0.9.8.2.md). Local reviewed input gate, generated table validation and private build record. Real game input approval, compilation and execution remain pending.

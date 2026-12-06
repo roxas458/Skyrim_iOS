@@ -1,1 +1,1 @@
-0.9.8.1 — portable discovery/lifting runner and independent Windows smoke test
+0.9.8.2 — private generation orchestration and reviewed input gate; synthetic Windows validation only
