@@ -1,1 +1,1 @@
-0.9.9.1 Engine Import Compatibility — static import coverage and fail-closed authentication
+0.9.9.2 Runtime Import Validation — observe full iOS simulator registry and representative ABI calls

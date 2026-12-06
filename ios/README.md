@@ -160,3 +160,6 @@ See [loader and dependency integration](docs/game-engine-0.9.9.md). Canonical in
 
 ## 0.9.9.1 engine import compatibility
 See [import coverage review](docs/engine-import-0.9.9.1.md). Read-only normal/delay import comparison, TLS metadata and fail-closed unsupported authentication on iOS. No real-game execution or generation approval.
+
+## 0.9.9.2 runtime import validation
+See [observed runtime registry](docs/runtime-import-0.9.9.2.md). Full synthetic iOS simulator registration fixture, representative clock/heap ABI, and local read-only export metadata comparison. No original game execution or authentication validation.

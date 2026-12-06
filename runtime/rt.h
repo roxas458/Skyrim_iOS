@@ -45,6 +45,11 @@ uint32_t rt_import(const char *dll, const char *name);
 uint32_t rt_import_opt(const char *dll, const char *name);
 void rt_register_data(const char *dll, const char *name, uint32_t addr);
 void rt_register_shims(const ShimDef *defs);
+#ifdef SKYRIM_IOS
+/* Public runtime registration metadata only; excludes unsupported authentication. */
+typedef int (*RtImportVisitor)(const char *dll,const char *name,const char *kind,void *context);
+int rt_visit_registered_imports(RtImportVisitor visitor,void *context);
+#endif
 
 /* Call a guest function from the host with stdcall/cdecl args already chosen. */
 uint32_t rt_invoke(CPU *c, uint32_t fn, int nargs, const uint32_t *args);

@@ -1,4 +1,4 @@
-name: iOS 0.9.9.1 Engine Import Compatibility
+name: iOS 0.9.9.2 Runtime Import Validation
 on:
   workflow_dispatch:
   push:
@@ -22,6 +22,7 @@ jobs:
           python3 ios/tests/test_diagnostic_ipa.py
           python3 ios/tests/test_engine_dependencies.py
           python3 ios/tests/test_engine_import_compat.py
+          python3 ios/tests/test_runtime_import_validation.py
       - name: Execute host runtime ABI fixture
         run: sh ios/tests/run-host-tests.sh
       - name: Verify shell syntax
@@ -34,14 +35,52 @@ jobs:
           python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.8" and p["CFBundleVersion"]=="17"'
       - name: Scope
         run: echo "Host ABI and preflight tests only. No private inputs, no game compilation, no binary upload."
-  mac-loader:
+  mac-registry:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
-      - name: Compile iOS loader and startup-independent runtime
-        run: sh ios/build.sh iphoneos
-      - name: Verify diagnostic bundle platform
-        run: sh ios/tools/verify_bundle.sh ios/build/iphoneos/Release-iphoneos/SkyrimIOS.app iphoneos
-      - name: Scope
-        run: echo "Loader compile check only; no new IPA, original modules, or game execution."
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/MoltenVK
+          ref: f79ab2a29ec2da87069f389604cc02f32510f69d
+          path: .registry-deps/MoltenVK
+          persist-credentials: false
+      - name: Build simulator MoltenVK
+        shell: bash
+        run: |
+          mkdir -p registry-logs
+          set -o pipefail
+          (cd .registry-deps/MoltenVK && ./fetchDependencies --iossim && make iossim) 2>&1 | tee registry-logs/moltenvk.log
+      - name: Compile full linked runtime registry fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOLTENVK_PACKAGE="$GITHUB_WORKSPACE/.registry-deps/MoltenVK/Package/Latest/MoltenVK"
+          export IOS_REGISTRY_FIXTURE=ON
+          sh ios/build-integration.sh iphonesimulator SkyrimIOSIntegration 2>&1 | tee registry-logs/build.log
+      - name: Execute production shim registry in iOS Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find ios/build/integration-iphonesimulator -name SkyrimIOSIntegration.app -type d -print -quit)"
+          test -n "$APP"
+          EXE="$APP/SkyrimIOSIntegration"
+          xcrun lipo "$EXE" -verify_arch arm64
+          xcrun vtool -show-build "$EXE" | tee registry-logs/platform.log
+          grep -Eq 'platform[[:space:]]+IOSSIMULATOR$' registry-logs/platform.log
+          python3 ios/tests/registry_simulator.py "$APP" registry-logs 2>&1 | tee registry-logs/simulator.log
+      - name: Upload observed public registry
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimIOS-0.9.9.2-Runtime-Registry
+          path: registry-logs/registry.tsv
+          if-no-files-found: error
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-0.9.9.2-registry-logs
+          path: registry-logs/
+          if-no-files-found: warn

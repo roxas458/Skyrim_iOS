@@ -9,6 +9,9 @@
 extern "C" {
 #include "rt.h"
 int ios_fixture_init(void);
+#ifdef IOS_REGISTRY_FIXTURE
+int ios_registry_fixture(const char *directory);
+#endif
 int ios_graphics_documents(char *out, size_t capacity);
 void platform_init(void);
 void *platform_window(void);
@@ -75,6 +78,12 @@ int SDL_main(int argc,char **argv) {
     int n=std::snprintf(log,sizeof log,"%s/graphics-runtime.log",g_save_dir);
     if(n<0||size_t(n)>=sizeof log||!std::freopen(log,"w",stderr))return 1;
     setvbuf(stderr,nullptr,_IOLBF,0);
+#ifdef IOS_REGISTRY_FIXTURE
+    // Dedicated simulator-only mode, no original code and no graphics draw.
+    int registry_ok=ios_registry_fixture(g_save_dir);
+    SDL_Quit();
+    return registry_ok?0:1;
+#endif
     const char *phase="dispatch";
     HRESULT hr=E_FAIL;
     IDirect3D9 *d3d=nullptr;IDirect3DDevice9 *device=nullptr;

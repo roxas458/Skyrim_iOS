@@ -4,6 +4,7 @@
 #include "ios_host.h"
 #include <assert.h>
 #include <stdarg.h>
+#include <string.h>
 #include <sys/wait.h>
 
 uint8_t *MEM;
@@ -49,7 +50,16 @@ const FnEntry g_fn_table_bink[]={{0x09001000u,mul}};
 const FnEntry g_fn_table_x3da[]={{0x0a001000u,xor_fn}};
 const unsigned g_fn_count_exe=1,g_fn_count_d3dx9=1,g_fn_count_bink=1,g_fn_count_x3da=1;
 
-static const ShimDef defs[]={{"fixture.dll","AddSeven",host_add},{NULL,NULL,NULL}};
+static const ShimDef defs[]={{"fixture.dll","AddSeven",host_add},
+    {"steam_api.dll","Example",host_add},{NULL,NULL,NULL}};
+static int visit_fixture(const char *dll,const char *name,const char *kind,void *context) {
+    unsigned *count=context;
+    assert(!strcmp(dll,"fixture"));
+    assert((!strcmp(name,"AddSeven")&&!strcmp(kind,"function"))||
+           (!strcmp(name,"GuestExport")&&!strcmp(kind,"data")));
+    (*count)++;
+    return 1;
+}
 
 static void expect_fatal(CPU *c,uint32_t address) {
     pid_t pid=fork();
@@ -123,6 +133,9 @@ int main(void) {
     assert(rt_import("fixture.dll","GuestExport")==addresses[2]);
     assert(rt_invoke(&cpu,addresses[2],2,args)==57);
     puts("PASS: guest export resolution");
+    unsigned visited=0;
+    assert(rt_visit_registered_imports(visit_fixture,&visited)&&visited==2);
+    puts("PASS: registration visitor lists function/data and excludes authentication");
 
     assert(rt_import_opt("fixture.dll","Missing")==0);
     expect_fatal(&cpu,rt_import("fixture.dll","Missing"));

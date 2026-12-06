@@ -53,10 +53,34 @@ void rt_register_data(const char *dll, const char *name, uint32_t addr) {
 
 /* iOS has no supported Steam authentication backend. Do not route these
  * imports to inherited placeholder implementations or report fake success. */
+#ifdef SKYRIM_IOS
+static int auth_unavailable(const char *dll) {
+    return !strcasecmp(dll,"steam_api") || !strcasecmp(dll,"steam_api64") ||
+           !strcasecmp(dll,"steamclient") || !strcasecmp(dll,"steamclient64");
+}
+int rt_visit_registered_imports(RtImportVisitor visitor,void *context) {
+    if(!visitor)return 0;
+    for(int i=0;i<g_ndefs;i++) {
+        char dll[64];
+        dll_base(g_defs[i]->dll,dll,sizeof dll);
+        if(auth_unavailable(dll)||!g_defs[i]->fn)continue;
+        if(!visitor(dll,g_defs[i]->name,"function",context))return 0;
+    }
+    for(int i=0;i<g_naddrs;i++) {
+        char key[128];
+        snprintf(key,sizeof key,"%s",g_addrs[i].key);
+        char *sep=strchr(key,'!');
+        if(!sep||!g_addrs[i].addr)continue;
+        *sep++=0;
+        if(auth_unavailable(key))continue;
+        if(!visitor(key,sep,"data",context))return 0;
+    }
+    return 1;
+}
+#endif
 static void require_supported_authentication(const char *dll) {
 #ifdef SKYRIM_IOS
-    if(!strcasecmp(dll,"steam_api") || !strcasecmp(dll,"steam_api64") ||
-       !strcasecmp(dll,"steamclient") || !strcasecmp(dll,"steamclient64"))
+    if(auth_unavailable(dll))
         rt_fatal("Steam authentication backend is not implemented on iOS");
 #else
     (void)dll;
