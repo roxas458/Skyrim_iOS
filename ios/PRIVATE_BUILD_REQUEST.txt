@@ -1,1 +1,1 @@
-0.9.8.3 Game Input Compatibility Review — read-only format, asset, reference comparison and synthetic regression tests
+0.9.8.4 Runtime Compatibility Validation — independent host ABI, import failure and readiness tests

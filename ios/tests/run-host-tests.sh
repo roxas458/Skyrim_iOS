@@ -9,3 +9,9 @@ cc -std=gnu11 -O2 -DSKYRIM_IOS -DGAME_SKYRIM -I runtime \
   ios/src/runtime_validation.c runtime/heap.c runtime/fpu.c ios/tests/runtime_test.c \
   -pthread -lm -o "$work/runtime"
 "$work/runtime"
+
+# Actual dispatcher, module registry and resolver with independently authored ABI functions.
+cc -std=gnu11 -O2 -DSKYRIM_IOS -DGAME_SKYRIM -I runtime \
+  ios/tests/runtime_abi_test.c runtime/dispatch.c runtime/modules.c runtime/shims.c \
+  -pthread -lm -o "$work/runtime-abi"
+"$work/runtime-abi"

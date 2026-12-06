@@ -142,3 +142,6 @@ See [private generation workflow](docs/private-generation-0.9.8.2.md). Local rev
 
 ## 0.9.8.3 input compatibility review
 See [read-only input review](docs/input-review-0.9.8.3.md). Reference comparison and explicit separation of format checks from real input approval. No real-game approval is issued.
+
+## 0.9.8.4 runtime compatibility
+See [runtime compatibility scope](docs/runtime-compatibility-0.9.8.4.md). Actual host dispatcher and import resolver exercised on independent functions. No original PE loader or game execution is validated.
