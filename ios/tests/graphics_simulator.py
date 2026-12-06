@@ -12,12 +12,12 @@ def sim(*args):
     return subprocess.check_output(["xcrun","simctl",*map(str,args)],text=True).strip()
 
 def collect_failure_diagnostics(uid,logs,started):
-    # Collect only this synthetic app's reports before uninstalling.
+    # Collect recent reports for the synthetic app and its simulator Metal service.
     roots=[pathlib.Path.home()/"Library"/"Logs"/"DiagnosticReports",
            pathlib.Path.home()/"Library"/"Developer"/"CoreSimulator"/"Devices"/uid/"data"/"Library"/"Logs"/"CrashReporter"]
     for root in roots:
         if root.is_dir():
-            for source in root.rglob("SkyrimIOSIntegration*"):
+            for source in (p for name in ("SkyrimIOSIntegration*", "SimMetalHost*") for p in root.rglob(name)):
                 try:
                     if source.is_file() and source.suffix in (".ips",".crash") and source.stat().st_mtime>=started-5:
                         shutil.copy2(source,logs/source.name)
@@ -30,7 +30,19 @@ def collect_failure_diagnostics(uid,logs,started):
                             "--predicate",'process == "SkyrimIOSIntegration" OR (eventMessage CONTAINS[c] "org.skyrimport.ios.integration")'],
                            stdout=out,stderr=subprocess.STDOUT,timeout=45,check=False)
         print("--- simulator-app.log (tail) ---",flush=True)
-        print((logs/"simulator-app.log").read_text(errors="replace")[-8000:],flush=True)
+        system_log=(logs/"simulator-app.log").read_text(errors="replace")
+        print(system_log[-8000:],flush=True)
+        for line in system_log.splitlines():
+            if any(term in line for term in ("SimMetalHost", "XPC_ERROR_CONNECTION_INTERRUPTED", "domain:metal(", "MTLSimDriver")):
+                print("Metal service:",line,flush=True)
+        # Host-side service may fail outside the simulated device's log store.
+        try:
+            with (logs/"metal-host.log").open("w") as out:
+                subprocess.run(["/usr/bin/log","show","--last","5m","--style","compact",
+                                "--predicate",'process == "SimMetalHost" OR process == "SkyrimIOSIntegration"'],
+                               stdout=out,stderr=subprocess.STDOUT,timeout=45,check=False)
+        except (OSError,subprocess.TimeoutExpired) as e:
+            print("Host Metal log collection unavailable:",e,flush=True)
     except (OSError,subprocess.TimeoutExpired) as e:
         print("Simulator log collection unavailable:",e,flush=True)
 

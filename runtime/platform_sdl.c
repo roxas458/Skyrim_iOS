@@ -24,11 +24,12 @@ void platform_init(void) {
         rt_fatal("Cannot enable MoltenVK full image view swizzling");
     fprintf(stderr, "iOS graphics: MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE=1\n");
 #if TARGET_OS_SIMULATOR
-    // Experiment: avoid MTLEvent semaphore signaling on the simulator.
-    // CPU completion callbacks retain Vulkan synchronization semantics.
-    if (setenv("MVK_CONFIG_VK_SEMAPHORE_SUPPORT_STYLE", "3", 1) != 0)
-        rt_fatal("Cannot configure simulator Vulkan semaphore style");
-    fprintf(stderr, "iOS simulator: MVK_CONFIG_VK_SEMAPHORE_SUPPORT_STYLE=3\n");
+    // MoltenVK issue #2285: some Vulkan samples fail on iOS Simulator
+    // with argument buffers enabled. Use ordinary resource bindings here.
+    // Keep device builds and standard semaphore selection unchanged.
+    if (setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1) != 0)
+        rt_fatal("Cannot configure simulator Metal resource bindings");
+    fprintf(stderr, "iOS simulator: MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0\n");
 #endif
 #endif
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
