@@ -1,0 +1,24 @@
+name: iOS 0.9.8.1 Game Code Generation Integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ios/GENERATION_REQUEST.txt]
+permissions:
+  contents: read
+concurrency:
+  group: ios-generation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned recompiler dependencies
+        run: python -m pip install --only-binary=:all: -r ios/tools/requirements-generation.txt
+      - name: Exercise actual discovery and lifting on independent PE files
+        run: python ios/tests/test_generation_smoke.py

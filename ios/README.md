@@ -133,3 +133,6 @@ See [native compilation preparation](docs/native-compilation-0.9.7.md). Shared p
 
 ## 0.9.8 private IPA packaging
 See [local IPA builder](docs/private-ipa-0.9.8.md). Windows packaging and staged first-launch bundle import; matching private native app and local receipt required. Actual game IPA remains unbuilt.
+
+## 0.9.8.1 generation integration
+See [generation integration](docs/generation-integration-0.9.8.1.md). Portable runner and actual discovery/lifting smoke test with independent synthetic files. Real game generation remains unverified.
