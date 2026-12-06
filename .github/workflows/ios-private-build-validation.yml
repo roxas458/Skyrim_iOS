@@ -1,4 +1,4 @@
-name: iOS 0.9.8.5 Private Build Environment
+name: iOS 0.9.8.6 Native Build Preparation
 on:
   workflow_dispatch:
   push:
@@ -19,6 +19,7 @@ jobs:
           python3 ios/tests/test_input_review.py
           python3 ios/tests/test_runtime_readiness.py
           python3 ios/tests/test_private_environment.py
+          python3 ios/tests/test_diagnostic_ipa.py
       - name: Execute host runtime ABI fixture
         run: sh ios/tests/run-host-tests.sh
       - name: Verify shell syntax
@@ -33,7 +34,7 @@ jobs:
         run: echo "Host ABI and preflight tests only. No private inputs, no game compilation, no binary upload."
   mac-toolchain:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Validate environment checks on macOS
@@ -42,5 +43,32 @@ jobs:
         run: python3 ios/tools/private_environment.py --require-toolchain
       - name: Verify setup syntax
         run: sh -n ios/prepare-private-mac.sh
+      - name: Test diagnostic archive packaging
+        run: python3 ios/tests/test_diagnostic_ipa.py
+      - name: Compile public diagnostic for iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostic-output
+          unset MOLTENVK_PACKAGE
+          sh ios/build.sh iphoneos 2>&1 | tee diagnostic-output/build.log
+      - name: Verify and package diagnostic IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh ios/tools/package-diagnostic.sh "$GITHUB_WORKSPACE/diagnostic-output/SkyrimIOS-Diagnostic.ipa" 2>&1 | tee diagnostic-output/package.log
+      - name: Upload public unsigned diagnostic
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimIOS-0.9.8.6-Device-Diagnostic
+          path: diagnostic-output/SkyrimIOS-Diagnostic.ipa
+          if-no-files-found: error
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimIOS-0.9.8.6-Diagnostic-Logs
+          path: diagnostic-output/*.log
+          if-no-files-found: warn
       - name: Scope
-        run: echo "Public toolchain check only. No private inputs or dependency compilation."
+        run: echo "Public diagnostic only. No game content, signing or device execution."

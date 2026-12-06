@@ -148,3 +148,6 @@ See [runtime compatibility scope](docs/runtime-compatibility-0.9.8.4.md). Actual
 
 ## 0.9.8.5 private build environment
 See [private build environment](docs/private-environment-0.9.8.5.md). Windows tool inventory and trusted Mac public dependency setup, independently of any game input. Actual private host provisioning, compatibility and game execution remain pending.
+
+## 0.9.8.6 native build preparation
+See [native preparation](docs/native-preparation-0.9.8.6.md). Compile and package a public unsigned diagnostic IPA for device smoke testing, separate from the private game. No original game content or game startup is included.
