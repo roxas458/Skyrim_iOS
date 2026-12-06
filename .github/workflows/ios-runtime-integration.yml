@@ -1,0 +1,60 @@
+name: iOS 0.9.1 Runtime Integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ios/INTEGRATION_REQUEST.txt]
+permissions:
+  contents: read
+concurrency:
+  group: ios-integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    name: MoltenVK and full Runtime ARM64 link
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned MoltenVK
+        uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/MoltenVK
+          ref: 81541f6488c5feeace53867fc8ab612e578766da
+          path: .integration-deps/MoltenVK
+          persist-credentials: false
+      - name: Build MoltenVK dependency
+        shell: bash
+        run: |
+          mkdir -p integration-logs
+          set -o pipefail
+          (cd .integration-deps/MoltenVK && ./fetchDependencies --ios && make ios) 2>&1 | tee integration-logs/moltenvk.log
+      - name: Link synthetic ARM64 fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOLTENVK_PACKAGE="$GITHUB_WORKSPACE/.integration-deps/MoltenVK/Package/Latest/MoltenVK"
+          sh ios/build-integration.sh iphoneos 2>&1 | tee integration-logs/link.log
+      - name: Verify executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find ios/build/integration-iphoneos -name SkyrimIOSIntegration.app -type d -print -quit)"
+          test -n "$APP"
+          EXE="$APP/SkyrimIOSIntegration"
+          plutil -lint "$APP/Info.plist"
+          xcrun lipo "$EXE" -verify_arch arm64
+          xcrun vtool -show-build "$EXE" | tee integration-logs/platform.log
+          grep -Eq 'platform[[:space:]]+IOS$' integration-logs/platform.log
+          xcrun otool -L "$EXE" | tee integration-logs/dependencies.log
+          xcrun nm -gU "$EXE" > integration-logs/symbols.log
+          grep -q '_skyrim_runtime_main$' integration-logs/symbols.log
+          grep -q '_Direct3DCreate9$' integration-logs/symbols.log
+          echo "Link verified; fixture execution and game startup NOT tested."
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-0.9.1-integration-logs
+          path: integration-logs/
+          if-no-files-found: warn

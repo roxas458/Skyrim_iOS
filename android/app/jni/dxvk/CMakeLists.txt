@@ -1,6 +1,6 @@
 # dxvk-native D3D9 (native-1.9.2b, patched for mobile GPUs). Source list and
 # generated shader headers come from a desktop meson build (tools/make_android.py).
-if(SKYRIM_IOS_GAME OR IOS_DXVK_COMPILECHECK)
+if(SKYRIM_IOS_GAME OR IOS_DXVK_COMPILECHECK OR IOS_RUNTIME_INTEGRATION)
   set(DXVK_LIBRARY_TYPE STATIC)
 else()
   set(DXVK_LIBRARY_TYPE SHARED)
@@ -134,11 +134,11 @@ target_compile_definitions(dxvk_d3d9 PRIVATE NOMINMAX _WIN32_WINNT=0xa00 DXVK_NA
     DXVK_WSI_SDL2 DXVK_PLATFORM_LINUX _FILE_OFFSET_BITS=64)
 target_compile_options(dxvk_d3d9 PRIVATE -O2 "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdint>" "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstring>"
     -Wno-deprecated-declarations -Wno-everything -fvisibility=default)
-if(SKYRIM_IOS_GAME OR IOS_DXVK_COMPILECHECK)
+if(SKYRIM_IOS_GAME OR IOS_DXVK_COMPILECHECK OR IOS_RUNTIME_INTEGRATION)
   set_target_properties(dxvk_d3d9 PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
   target_compile_definitions(dxvk_d3d9 PRIVATE SKYRIM_IOS)
   target_link_libraries(dxvk_d3d9 PRIVATE SDL2::SDL2-static)
-  if(SKYRIM_IOS_GAME)
+  if(SKYRIM_IOS_GAME OR IOS_RUNTIME_INTEGRATION)
     target_link_libraries(dxvk_d3d9 PRIVATE "${MOLTENVK_LIBRARY}")
   endif()
 else()

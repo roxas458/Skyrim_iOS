@@ -109,3 +109,6 @@ A successful compilation does not establish physical-device compatibility.
 
 
 
+
+## 0.9.1 integration fixture
+See [Runtime integration](docs/runtime-integration-0.9.1.md). Build #5 passed; the new separate fixture attempts full runtime and MoltenVK linkage with synthetic guest code. Game launch is not verified.
