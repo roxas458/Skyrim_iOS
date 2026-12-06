@@ -1,4 +1,4 @@
-name: iOS 0.9.9 Game Engine Integration
+name: iOS 0.9.9.1 Engine Import Compatibility
 on:
   workflow_dispatch:
   push:
@@ -21,6 +21,7 @@ jobs:
           python3 ios/tests/test_private_environment.py
           python3 ios/tests/test_diagnostic_ipa.py
           python3 ios/tests/test_engine_dependencies.py
+          python3 ios/tests/test_engine_import_compat.py
       - name: Execute host runtime ABI fixture
         run: sh ios/tests/run-host-tests.sh
       - name: Verify shell syntax

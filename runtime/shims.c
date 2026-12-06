@@ -51,10 +51,23 @@ void rt_register_data(const char *dll, const char *name, uint32_t addr) {
     g_addrs[g_naddrs++].addr = addr;
 }
 
+/* iOS has no supported Steam authentication backend. Do not route these
+ * imports to inherited placeholder implementations or report fake success. */
+static void require_supported_authentication(const char *dll) {
+#ifdef SKYRIM_IOS
+    if(!strcasecmp(dll,"steam_api") || !strcasecmp(dll,"steam_api64") ||
+       !strcasecmp(dll,"steamclient") || !strcasecmp(dll,"steamclient64"))
+        rt_fatal("Steam authentication backend is not implemented on iOS");
+#else
+    (void)dll;
+#endif
+}
+
 /* GetProcAddress semantics: NULL when we have no implementation. */
 uint32_t rt_import_opt(const char *dll, const char *name) {
     char want[64];
     dll_base(dll, want, sizeof want);
+    require_supported_authentication(want);
     char key[128];
     snprintf(key, sizeof key, "%s!%s", want, name);
     for (int i = 0; i < g_naddrs; i++)
@@ -66,6 +79,7 @@ uint32_t rt_import_opt(const char *dll, const char *name) {
 uint32_t rt_import(const char *dll, const char *name) {
     char want[64], have[64], key[128];
     dll_base(dll, want, sizeof want);
+    require_supported_authentication(want);
     snprintf(key, sizeof key, "%s!%s", want, name);
     for (int i = 0; i < g_naddrs; i++)
         if (!strcasecmp(g_addrs[i].key, key)) return g_addrs[i].addr;

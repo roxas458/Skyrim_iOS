@@ -157,3 +157,6 @@ See [physical-device graphics test](docs/device-graphics-0.9.8.8.md). Independen
 
 ## 0.9.9 game engine integration (initial)
 See [loader and dependency integration](docs/game-engine-0.9.9.md). Canonical inputs, PE image bounds and linked entry checks, and read-only dependency inventory. Physical-device synthetic graphics passed; original engine integration remains blocked.
+
+## 0.9.9.1 engine import compatibility
+See [import coverage review](docs/engine-import-0.9.9.1.md). Read-only normal/delay import comparison, TLS metadata and fail-closed unsupported authentication on iOS. No real-game execution or generation approval.

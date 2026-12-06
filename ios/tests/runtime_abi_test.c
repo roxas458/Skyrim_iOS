@@ -64,6 +64,19 @@ static void expect_fatal(CPU *c,uint32_t address) {
     assert(WIFEXITED(status)&&WEXITSTATUS(status)==73);
 }
 
+static void expect_auth_rejected(int optional) {
+    pid_t pid=fork();
+    assert(pid>=0);
+    if(pid==0) {
+        if(optional) (void)rt_import_opt("STEAM_API.dll","Example");
+        else (void)rt_import("steam_api.dll","Example");
+        _Exit(99);
+    }
+    int status=0;
+    assert(waitpid(pid,&status,0)==pid);
+    assert(WIFEXITED(status)&&WEXITSTATUS(status)==73);
+}
+
 int main(void) {
     MEM=ios_guest_reserve();
     assert(MEM);
@@ -117,6 +130,9 @@ int main(void) {
     M32(esp)=0; M32(esp+4)=0; M32(esp+8)=0;
     expect_fatal(&cpu,0x00402000u);
     puts("PASS: unknown optional import returns zero; unresolved required calls fail");
+    expect_auth_rejected(0);
+    expect_auth_rejected(1);
+    puts("PASS: missing iOS authentication backend fails closed");
     assert(ios_guest_release(MEM)==0);
     puts("PASS: isolated host runtime ABI (no PE load, game or device execution)");
     return 0;
