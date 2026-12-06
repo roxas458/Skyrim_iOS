@@ -10,6 +10,7 @@
 #include "rt_table.h"
 #ifdef SKYRIM_IOS
 #include "ios_host.h"
+#include "ios_pe_layout.h"
 #endif
 #include <stdarg.h>
 #include <sys/mman.h>
@@ -60,7 +61,7 @@ static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
  * Returns the entry point. */
 static uint32_t load_pe(const char *path, uint32_t want_base, const char *modname) {
     FILE *f = NULL;
-#ifdef GAME_SKYRIM
+#if defined(GAME_SKYRIM) && !defined(SKYRIM_IOS)
     /* The Steam TESV.exe is SteamStub-encrypted; prefer a Steamless copy. */
     if (!strcmp(modname, GAME_EXE)) {
         static const char *const k_unpacked[] = {"TESV.exe.unpacked.exe", "TESV_unpacked.exe", NULL};
@@ -69,6 +70,7 @@ static uint32_t load_pe(const char *path, uint32_t want_base, const char *modnam
     }
 #endif
     if (!f) f = fopen(path, "rb");
+    #ifndef SKYRIM_IOS
     if (!f) {  /* DirectX DLLs may sit in redist/, any case */
         static const char *const k_dirs[] = {"redist/", "Redist/", "REDIST/", NULL};
         char alt[512];
@@ -81,13 +83,20 @@ static uint32_t load_pe(const char *path, uint32_t want_base, const char *modnam
             }
         }
     }
+    #endif
     if (!f) rt_fatal("cannot open %s", path);
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint8_t *buf = malloc(n);
+    if(fseek(f,0,SEEK_END)!=0)rt_fatal("seek failed: %s",path);
+    long n=ftell(f);
+    if(n<64 || n>256L*1024*1024 || fseek(f,0,SEEK_SET)!=0)
+        rt_fatal("invalid module size: %s",path);
+    uint8_t *buf=malloc((size_t)n);
+    if(!buf)rt_fatal("cannot allocate module buffer: %s",path);
     if (fread(buf, 1, n, f) != (size_t)n) rt_fatal("short read %s", path);
     fclose(f);
+#ifdef SKYRIM_IOS
+    const char *layout_error=ios_pe_layout(buf,(size_t)n,want_base,strcmp(modname,GAME_EXE)!=0);
+    if(layout_error)rt_fatal("module layout rejected: %s: %s",path,layout_error);
+#endif
     uint32_t pe = rd32(buf + 0x3C);
     if (rd32(buf + pe) != 0x4550) rt_fatal("not a PE file");
     uint16_t nsec = rd16(buf + pe + 6);
@@ -98,12 +107,29 @@ static uint32_t load_pe(const char *path, uint32_t want_base, const char *modnam
     uint32_t entry = rd32(opt + 16) ? base + rd32(opt + 16) : 0;
     uint32_t image_size = rd32(opt + 56);
     uint32_t hdrsz = rd32(opt + 60);
+#ifdef SKYRIM_IOS
+    /* Require the exact linked entry before copying any image bytes. */
+    if(entry) {
+        extern unsigned rt_module_count(unsigned);
+        int found=0;
+        for(unsigned m=0;m<g_nmodules;m++) {
+            if(strcasecmp(g_modules[m].name,modname))continue;
+            unsigned lo=0,hi=rt_module_count(m);
+            while(lo<hi) {
+                unsigned mid=lo+(hi-lo)/2;
+                if(g_modules[m].table[mid].addr<entry)lo=mid+1;else hi=mid;
+            }
+            if(lo<rt_module_count(m) && g_modules[m].table[lo].addr==entry &&
+               g_modules[m].table[lo].fn)found=1;
+        }
+        if(!found)rt_fatal("module entry has no linked native function: %s",path);
+    }
+#endif
     memcpy(MEM + base, buf, hdrsz);
     const uint8_t *sec = opt + optsz;
     for (int i = 0; i < nsec; i++)
         if (!memcmp(opt + optsz + 40 * i, ".bind", 6))
-            rt_fatal("%s is the Steam-protected exe (SteamStub). Use the unpacked TESV.exe from the port "
-                     "folder instead (or run Steamless on it).", path);
+            rt_fatal("%s uses unsupported executable protection; a supported authentication path is required", path);
     for (int i = 0; i < nsec; i++, sec += 40) {
         uint32_t vsz = rd32(sec + 8), va = rd32(sec + 12), rawsz = rd32(sec + 16), raw = rd32(sec + 20);
         uint32_t cp = rawsz < vsz ? rawsz : vsz;

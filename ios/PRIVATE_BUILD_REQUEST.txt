@@ -1,1 +1,1 @@
-0.9.8.6 Native Build Preparation — public unsigned device diagnostic IPA
+0.9.9 Game Engine Integration — canonical module set, mapping guard, dependency inventory

@@ -1,4 +1,4 @@
-name: iOS 0.9.8.6 Native Build Preparation
+name: iOS 0.9.9 Game Engine Integration
 on:
   workflow_dispatch:
   push:
@@ -20,6 +20,7 @@ jobs:
           python3 ios/tests/test_runtime_readiness.py
           python3 ios/tests/test_private_environment.py
           python3 ios/tests/test_diagnostic_ipa.py
+          python3 ios/tests/test_engine_dependencies.py
       - name: Execute host runtime ABI fixture
         run: sh ios/tests/run-host-tests.sh
       - name: Verify shell syntax
@@ -32,43 +33,14 @@ jobs:
           python3 -c 'import plistlib; p=plistlib.load(open("ios/GameInfo.plist","rb")); assert p["CFBundleShortVersionString"]=="0.9.8" and p["CFBundleVersion"]=="17"'
       - name: Scope
         run: echo "Host ABI and preflight tests only. No private inputs, no game compilation, no binary upload."
-  mac-toolchain:
+  mac-loader:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Validate environment checks on macOS
-        run: python3 ios/tests/test_private_environment.py
-      - name: Verify installed Xcode and device SDK
-        run: python3 ios/tools/private_environment.py --require-toolchain
-      - name: Verify setup syntax
-        run: sh -n ios/prepare-private-mac.sh
-      - name: Test diagnostic archive packaging
-        run: python3 ios/tests/test_diagnostic_ipa.py
-      - name: Compile public diagnostic for iPhone
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p diagnostic-output
-          unset MOLTENVK_PACKAGE
-          sh ios/build.sh iphoneos 2>&1 | tee diagnostic-output/build.log
-      - name: Verify and package diagnostic IPA
-        shell: bash
-        run: |
-          set -euo pipefail
-          sh ios/tools/package-diagnostic.sh "$GITHUB_WORKSPACE/diagnostic-output/SkyrimIOS-Diagnostic.ipa" 2>&1 | tee diagnostic-output/package.log
-      - name: Upload public unsigned diagnostic
-        uses: actions/upload-artifact@v4
-        with:
-          name: SkyrimIOS-0.9.8.6-Device-Diagnostic
-          path: diagnostic-output/SkyrimIOS-Diagnostic.ipa
-          if-no-files-found: error
-      - name: Upload diagnostic logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: SkyrimIOS-0.9.8.6-Diagnostic-Logs
-          path: diagnostic-output/*.log
-          if-no-files-found: warn
+      - name: Compile iOS loader and startup-independent runtime
+        run: sh ios/build.sh iphoneos
+      - name: Verify diagnostic bundle platform
+        run: sh ios/tools/verify_bundle.sh ios/build/iphoneos/Release-iphoneos/SkyrimIOS.app iphoneos
       - name: Scope
-        run: echo "Public diagnostic only. No game content, signing or device execution."
+        run: echo "Loader compile check only; no new IPA, original modules, or game execution."

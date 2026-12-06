@@ -154,3 +154,6 @@ See [native preparation](docs/native-preparation-0.9.8.6.md). Compile and packag
 
 ## 0.9.8.8 device graphics integration
 See [physical-device graphics test](docs/device-graphics-0.9.8.8.md). Independent DXVK/MoltenVK graphics IPA with exportable device report. Real device graphics execution is pending user validation.
+
+## 0.9.9 game engine integration (initial)
+See [loader and dependency integration](docs/game-engine-0.9.9.md). Canonical inputs, PE image bounds and linked entry checks, and read-only dependency inventory. Physical-device synthetic graphics passed; original engine integration remains blocked.

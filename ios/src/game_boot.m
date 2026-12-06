@@ -38,11 +38,11 @@ static NSString *sha256(NSURL *url) {
 }
 static NSString *verify(NSURL *root) {
     NSFileManager *fm=NSFileManager.defaultManager;
-    NSString *exe=@"TESV.exe";
-    for(NSString *candidate in @[@"TESV.exe.unpacked.exe",@"TESV_unpacked.exe",@"TESV.exe"]){
-        if([fm fileExistsAtPath:[root URLByAppendingPathComponent:candidate].path]){exe=candidate;break;}
+    for(NSString *candidate in @[@"TESV.exe.unpacked.exe",@"TESV_unpacked.exe"]){
+        if([fm fileExistsAtPath:[root URLByAppendingPathComponent:candidate].path])
+            return @"Unexpected alternate executable; canonical module set required";
     }
-    NSArray *names=@[exe,@"d3dx9_42.dll",@"binkw32.dll",@"X3DAudio1_7.dll"];
+    NSArray *names=@[@"TESV.exe",@"d3dx9_42.dll",@"binkw32.dll",@"X3DAudio1_7.dll"];
     for(NSUInteger i=0;i<names.count;i++){
         NSURL *u=[root URLByAppendingPathComponent:names[i]];
         NSString *expected=[NSString stringWithUTF8String:ios_game_hashes[i]];

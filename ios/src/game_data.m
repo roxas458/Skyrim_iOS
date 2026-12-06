@@ -183,7 +183,7 @@ static BOOL copyTree(NSURL *src, NSURL *dst, NSUInteger depth, NSError **error) 
     }
     /* Optional original configuration and user-provided compatible inputs.
        No patching, generation or modification of executable files. */
-    for (NSString *name in @[@"low.ini",@"medium.ini",@"high.ini",@"ultra.ini",@"VeryHigh.ini",@"Skyrim_default.ini",@"TESV_unpacked.exe",@"TESV.exe.unpacked.exe"]) {
+    for (NSString *name in @[@"low.ini",@"medium.ini",@"high.ini",@"ultra.ini",@"VeryHigh.ini",@"Skyrim_default.ini"]) {
         if (!ok) break;
         NSURL *u=child(source,name,nil);
         if (u) ok=copyTree(u,[stage URLByAppendingPathComponent:name],0,error);

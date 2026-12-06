@@ -28,6 +28,9 @@ class PrivateBuildTests(unittest.TestCase):
         gm.make_header(self.root,self.gen,self.root/"manifest.h",self.record)
         self.assertIn(gm.digest(self.root/"TESV.exe"),(self.root/"manifest.h").read_text())
         with self.assertRaises(ValueError):self.record_inputs()
+    def test_alternate_executable_rejected(self):
+        (self.root/"TESV_unpacked.exe").write_bytes(b"synthetic")
+        with self.assertRaises(ValueError):self.record_inputs()
     def test_changed_source(self):
         self.record_inputs()
         (self.gen/"exe_00.c").write_text("/* changed */")

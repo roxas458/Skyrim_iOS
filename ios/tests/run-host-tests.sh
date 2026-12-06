@@ -15,3 +15,6 @@ cc -std=gnu11 -O2 -DSKYRIM_IOS -DGAME_SKYRIM -I runtime \
   ios/tests/runtime_abi_test.c runtime/dispatch.c runtime/modules.c runtime/shims.c \
   -pthread -lm -o "$work/runtime-abi"
 "$work/runtime-abi"
+
+cc -std=c11 -Wall -Wextra -Werror -I runtime ios/tests/pe_layout_test.c -o "$work/pe-layout"
+"$work/pe-layout"

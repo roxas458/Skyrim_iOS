@@ -44,12 +44,11 @@ def compatibility_profile(paths):
             "modules": reports}
 
 def selected(root):
-    # Match the existing runtime loader's precedence. Files must be supplied
-    # lawfully by the developer, with rights to use the exact generated input.
-    exe = next((p for p in (root/"TESV.exe.unpacked.exe", root/"TESV_unpacked.exe", root/"TESV.exe") if p.is_file()), None)
-    if exe is None:
-        raise ValueError("Missing compatible TESV executable")
-    paths = [exe]
+    # iOS uses only the canonical files verified by the startup code.
+    if any((root/name).exists() or (root/name).is_symlink()
+           for name in ("TESV.exe.unpacked.exe","TESV_unpacked.exe")):
+        raise ValueError("Unexpected alternate executable; canonical module set required")
+    paths = [root/"TESV.exe"]
     for name in DLLS:
         path = root/name
         if not path.is_file():
