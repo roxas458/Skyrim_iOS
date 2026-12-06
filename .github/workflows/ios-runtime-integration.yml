@@ -1,4 +1,4 @@
-name: iOS 0.9.1 Runtime Integration
+name: iOS 0.9.8.8 Device Graphics Integration
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   integration:
-    name: MoltenVK and full Runtime ARM64 link
+    name: Device graphics ARM64 IPA
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -51,10 +51,24 @@ jobs:
           grep -q '_skyrim_runtime_main$' integration-logs/symbols.log
           grep -q '_Direct3DCreate9$' integration-logs/symbols.log
           echo "Link verified; fixture execution and game startup NOT tested."
+      - name: Test public IPA packer
+        run: python3 ios/tests/test_diagnostic_ipa.py
+      - name: Package independent graphics fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p graphics-output
+          sh ios/tools/package-graphics.sh "$GITHUB_WORKSPACE/graphics-output/SkyrimIOS-Graphics.ipa" 2>&1 | tee integration-logs/package.log
+      - name: Upload public graphics IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimIOS-0.9.8.8-Device-Graphics
+          path: graphics-output/SkyrimIOS-Graphics.ipa
+          if-no-files-found: error
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-0.9.1-integration-logs
+          name: ios-0.9.8.8-device-graphics-logs
           path: integration-logs/
           if-no-files-found: warn

@@ -5,9 +5,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <TargetConditionals.h>
 extern "C" {
 #include "rt.h"
 int ios_fixture_init(void);
+int ios_graphics_documents(char *out, size_t capacity);
 void platform_init(void);
 void *platform_window(void);
 }
@@ -58,11 +60,17 @@ static bool read_color(IDirect3DDevice9 *device,HRESULT &hr) {
 }
 int SDL_main(int argc,char **argv) {
     (void)argc;(void)argv;SDL_SetMainReady();
+#if TARGET_OS_SIMULATOR
     char *pref=SDL_GetPrefPath("SkyrimIOS","Integration");
     if(!pref)return 1;
     if(std::strlen(pref)>=sizeof g_save_dir){SDL_free(pref);return 1;}
     std::snprintf(g_save_dir,sizeof g_save_dir,"%s",pref);
     setenv("DXVK_LOG_PATH",pref,1);setenv("DXVK_STATE_CACHE_PATH",pref,1);SDL_free(pref);
+#else
+    if(!ios_graphics_documents(g_save_dir,sizeof g_save_dir))return 1;
+    setenv("DXVK_LOG_PATH",g_save_dir,1);
+    setenv("DXVK_STATE_CACHE_PATH",g_save_dir,1);
+#endif
     char log[1200];
     int n=std::snprintf(log,sizeof log,"%s/graphics-runtime.log",g_save_dir);
     if(n<0||size_t(n)>=sizeof log||!std::freopen(log,"w",stderr))return 1;
@@ -122,7 +130,9 @@ int SDL_main(int argc,char **argv) {
     const bool ok=dispatch_ok&&device_ok&&pixel_ok&&presented==120&&SUCCEEDED(hr);
     const bool saved=write_status(ok?"passed":"failed",ok?"complete":phase,hr);
     std::fprintf(stderr,"integration: %s phase=%s presented=%u hr=%08x\n",ok?"PASS":"FAIL",phase,presented,(unsigned)hr);
-    // Keep the last synthetic frame available briefly for CI screenshot capture.
+    std::fflush(stderr);
+    // Simulator automation captures the original final frame and exits.
+#if TARGET_OS_SIMULATOR
     if(ok&&saved) {
         Uint32 end=SDL_GetTicks()+12000;
         while(SDL_TICKS_PASSED(end,SDL_GetTicks())) {
@@ -130,6 +140,18 @@ int SDL_main(int argc,char **argv) {
             SDL_Delay(20);
         }
     }
+#else
+    // Keep the device result visible; the JSON is authoritative even if the
+    // display changes during backgrounding. No further GPU work in this loop.
+    if(device) {
+        bool quit=false;
+        while(!quit) {
+            SDL_Event e;
+            while(SDL_PollEvent(&e))if(e.type==SDL_QUIT)quit=true;
+            SDL_Delay(50);
+        }
+    }
+#endif
     if(device)device->Release();
     if(d3d)d3d->Release();
     SDL_Quit();

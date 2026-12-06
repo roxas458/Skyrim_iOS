@@ -36,6 +36,23 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(set(archive.namelist()),{d.ROOT+"Info.plist",d.ROOT+"SkyrimIOS"})
             self.assertTrue(archive.getinfo(d.ROOT+"SkyrimIOS").external_attr>>16&stat.S_IXUSR)
 
+    @unittest.skipIf(sys.platform=="win32","POSIX executable bits required")
+    def test_graphics_bundle_separate(self):
+        new=self.payload/"SkyrimIOSIntegration.app"
+        self.app.rename(new)
+        (new/"SkyrimIOS").rename(new/"SkyrimIOSIntegration")
+        (new/"Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier":"org.skyrimport.ios.integration",
+            "CFBundleExecutable":"SkyrimIOSIntegration"}))
+        with self.assertRaises(ValueError):
+            d.pack(self.payload,self.out)
+        d.pack(self.payload,self.out,graphics=True)
+        with zipfile.ZipFile(self.out) as archive:
+            self.assertEqual(set(archive.namelist()),{
+                "Payload/SkyrimIOSIntegration.app/Info.plist",
+                "Payload/SkyrimIOSIntegration.app/SkyrimIOSIntegration"})
+            self.assertIsNone(archive.testzip())
+
     def test_wrong_bundle(self):
         self.plist("org.skyrimport.ios")
         with self.assertRaises(ValueError):

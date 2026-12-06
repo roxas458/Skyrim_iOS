@@ -1,2 +1,1 @@
-0.9.1 — Runtime Integration #2
-Disable desktop-only draw bisect and system() screenshot capture on iOS after compilation failure in run 47599728299. MoltenVK dependency built successfully. No game files.
+0.9.8.8 Device Graphics Integration — package independent D3D9 device test

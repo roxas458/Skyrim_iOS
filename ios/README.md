@@ -151,3 +151,6 @@ See [private build environment](docs/private-environment-0.9.8.5.md). Windows to
 
 ## 0.9.8.6 native build preparation
 See [native preparation](docs/native-preparation-0.9.8.6.md). Compile and package a public unsigned diagnostic IPA for device smoke testing, separate from the private game. No original game content or game startup is included.
+
+## 0.9.8.8 device graphics integration
+See [physical-device graphics test](docs/device-graphics-0.9.8.8.md). Independent DXVK/MoltenVK graphics IPA with exportable device report. Real device graphics execution is pending user validation.

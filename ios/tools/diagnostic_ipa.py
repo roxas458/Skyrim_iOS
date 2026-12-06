@@ -19,12 +19,15 @@ def validate_path(relative):
         raise ValueError(f"Unexpected private or signed content: {relative}")
 
 
-def pack(payload, out):
+def pack(payload, out, *, graphics=False):
+    app_name = "SkyrimIOSIntegration" if graphics else "SkyrimIOS"
+    identifier = "org.skyrimport.ios.integration" if graphics else IDENTIFIER
+    archive_root = f"Payload/{app_name}.app/"
     if payload.is_symlink() or not payload.is_dir():
         raise ValueError("Expected a regular Payload directory")
-    app = payload / "SkyrimIOS.app"
+    app = payload / (app_name + ".app")
     if list(payload.iterdir()) != [app] or app.is_symlink() or not app.is_dir():
-        raise ValueError("Expected only the public SkyrimIOS.app")
+        raise ValueError("Expected only the selected public diagnostic app")
     files = []
     for path in sorted(app.rglob("*")):
         relative = path.relative_to(app)
@@ -35,10 +38,10 @@ def pack(payload, out):
             files.append(path)
     with (app / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
-    if (info.get("CFBundleIdentifier") != IDENTIFIER or
-        info.get("CFBundleExecutable") != "SkyrimIOS"):
+    if (info.get("CFBundleIdentifier") != identifier or
+        info.get("CFBundleExecutable") != app_name):
         raise ValueError("Not the isolated diagnostic bundle")
-    executable = app / "SkyrimIOS"
+    executable = app / app_name
     if not executable.is_file() or not (executable.stat().st_mode & stat.S_IXUSR):
         raise ValueError("Missing executable diagnostic")
     if out.suffix.lower() != ".ipa":
@@ -48,13 +51,13 @@ def pack(payload, out):
         try:
             with zipfile.ZipFile(target,"w",compression=zipfile.ZIP_DEFLATED,allowZip64=True) as archive:
                 for path in files:
-                    archive.write(path,ROOT+path.relative_to(app).as_posix())
+                    archive.write(path,archive_root+path.relative_to(app).as_posix())
             target.flush()
             with zipfile.ZipFile(out) as archive:
-                expected={ROOT+p.relative_to(app).as_posix() for p in files}
+                expected={archive_root+p.relative_to(app).as_posix() for p in files}
                 if set(archive.namelist()) != expected or archive.testzip() is not None:
                     raise ValueError("Diagnostic archive verification failed")
-                if not (archive.getinfo(ROOT+"SkyrimIOS").external_attr >> 16 & stat.S_IXUSR):
+                if not (archive.getinfo(archive_root+app_name).external_attr >> 16 & stat.S_IXUSR):
                     raise ValueError("Executable permission lost")
         except BaseException:
             target.close()
@@ -68,9 +71,10 @@ def main():
     p=sub.add_parser("pack")
     p.add_argument("--payload",type=pathlib.Path,required=True)
     p.add_argument("--out",type=pathlib.Path,required=True)
+    p.add_argument("--graphics",action="store_true",help="Select the independent graphics fixture")
     args=parser.parse_args()
     try:
-        pack(args.payload,args.out)
+        pack(args.payload,args.out,graphics=args.graphics)
     except (OSError,ValueError,plistlib.InvalidFileException,zipfile.BadZipFile) as error:
         parser.exit(1,f"Diagnostic packaging: {error}\n")
     print("PASS: public diagnostic IPA archive and executable permissions verified")
