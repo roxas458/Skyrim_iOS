@@ -417,11 +417,19 @@ int g_bisect;
 static int g_bisect_from = -1, g_draw_no;
 
 bool d3d_skip_draw(void) {
+#ifdef SKYRIM_IOS
+    return false;
+#else
     int k = g_frame - g_bisect_from;
     return k >= 0 && !(k & 1) && g_draw_no++ == k / 2;
+#endif
 }
 
 static void bisect_present(void) {
+#ifdef SKYRIM_IOS
+    // Desktop X11/ImageMagick capture is unavailable on iOS.
+    g_bisect = 0;
+#else
     if (g_bisect_from < 0) {
         const char *e = getenv("LB_BISECT");
         g_bisect_from = e ? atoi(e) : 1 << 30;
@@ -435,6 +443,7 @@ static void bisect_present(void) {
     }
     g_draw_no = 0;
     g_bisect = g_frame >= g_bisect_from && g_frame < g_bisect_from + 160;
+#endif
 }
 
 void B_IDirect3DDevice9_Present(CPU *c) {

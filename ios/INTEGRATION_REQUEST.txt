@@ -1,1 +1,2 @@
-0.9.1 — first full Runtime synthetic link validation. No game executables, generated game code, assets or downloadable app artifacts.
+0.9.1 — Runtime Integration #2
+Disable desktop-only draw bisect and system() screenshot capture on iOS after compilation failure in run 47599728299. MoltenVK dependency built successfully. No game files.
