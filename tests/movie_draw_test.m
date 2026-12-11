@@ -183,6 +183,21 @@ int main(void){@autoreleasepool{
         !memcmp((uint8_t *)firstUpload.contents+off1,before,sizeof before) &&
         !memcmp(spill.contents,after,sizeof after) && ring_spill_bytes==sizeof after);
     ring_off=saved_off;ring_spill_bytes=saved_spill;
+    // A synthetic vertex buffer changes from static to streaming at the eighth
+    // upload. The guest data and already encoded commands must remain intact.
+    uint32_t vb=gmalloc(64), data=gmalloc(256);
+    memset(MEM+vb,0,64);memset(MEM+data,0x4b,256);
+    P32(vb+8,K_VB);P32(OBJ_F(vb,B_LEN),256);P32(OBJ_F(vb,B_DATA),data);
+    P32(OBJ_F(vb,B_DIRTY),1);P32(OBJ_F(vb,B_UPS),BUF_STREAMING-2);
+    id<MTLBuffer> original=static_buf(vb);
+    check("static buffer has a retained Metal copy",original && host_get(vb)!=NULL);
+    P32(OBJ_F(vb,B_DIRTY),1);
+    check("streaming transition releases cached static copy",
+          static_buf(vb)==nil && !host_get(vb) && G32(OBJ_F(vb,B_UPS))==BUF_STREAMING);
+    check("streaming transition preserves guest and retained resource bytes",
+          MEM[data]==0x4b && ((const uint8_t *)original.contents)[0]==0x4b);
+    check("streaming buffer remains uncached",static_buf(vb)==nil && !host_get(vb));
+    gfree(data);gfree(vb);
     check_frame(first,0);
     check("both original movie tile draws reach Metal",draws_done==2&&ff_skipped==skipped_before);
     update_texture(left,1);NSData *second=draw_frame(left,right);check_frame(second,1);

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3 — Advanced Memory & Resource Management
+
+- Select a 64, 128 or 192 MiB per-slot upload ring on iOS by physical memory; keep three slots and the safe overflow path. Desktop and probe capacities are unchanged.
+- Limit retained texture conversion scratch to 4 MiB; release larger temporaries after upload and reuse scratch for ASTC, RGB and BC conversion.
+- Release obsolete static vertex/index copies when geometry becomes streaming; keep dirty state after failed GPU allocation so a later draw can retry.
+- Added portable memory-policy tests, real Metal static-to-streaming regression, and enabled existing heap-corruption/reuse tests in CI.
+
+For a 4 GiB device the base upload buffer allocation falls from 576 MiB to 192 MiB (384 MiB difference); actual process footprint and performance are not yet measured. Texture quality, render scale, shader math and synchronization semantics are unchanged.
+
+
 ## 0.2.2 — Advanced GPU & Metal Rendering Optimization
 
 - Prevented frame upload ring wraparound from overwriting data already referenced by GPU commands. Overflow uses separate Metal buffers with command-buffer lifetime; the original ring capacity remains unchanged.

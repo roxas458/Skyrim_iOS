@@ -32,6 +32,7 @@
 #include "astc_cache.h"
 #include "sampler_key.h"
 #include "metal_resource_keys.h"
+#include "metal_memory_policy.h"
 
 static BOOL depth_renderable(MTLPixelFormat f);
 
@@ -67,6 +68,7 @@ static dispatch_semaphore_t inflight;
 #define RING_SIZE (192u << 20)
 #endif
 static id<MTLBuffer> ring[3];
+static uint32_t ring_capacity = RING_SIZE;
 static uint32_t ring_idx, ring_off;
 static uint64_t ring_spill_bytes;
 // ---- encoder state cache: skip Metal calls that would set what is already set in this encoder ----
@@ -471,6 +473,9 @@ static void bc_decode_level(int bc, const uint8_t *src, uint32_t pitch, uint32_t
     }
 }
 
+// Accessed under the existing renderer lock. replaceRegion copies the source
+// before returning, so large conversions need not remain resident afterward.
+static SkyrimTextureScratch texture_scratch;
 static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) {
     if (t.tex.storageMode == MTLStorageModePrivate) return;           // GPU-written targets are not uploaded
     uint32_t w = G32(OBJ_F(surf, S_W)), h = G32(OBJ_F(surf, S_H)), pitch = G32(OBJ_F(surf, S_PITCH));
@@ -480,7 +485,7 @@ static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) 
     if (bytes) {
         if (t.fmt == 20) {
             uint32_t dpitch = w * 4;
-            uint8_t *tmp = malloc((size_t)dpitch * h);
+            uint8_t *tmp = skyrim_texture_scratch_get(&texture_scratch, (size_t)dpitch * h);
             if (tmp) {
                 for (uint32_t y = 0; y < h; y++) {
                     const uint8_t *sr = bytes + (size_t)y * pitch;
@@ -494,7 +499,7 @@ static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) 
                 }
                 [t.tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:tmp
                          bytesPerRow:dpitch bytesPerImage:dpitch * h];
-                free(tmp);
+                skyrim_texture_scratch_put(&texture_scratch, tmp);
             }
         } else if (fmt_map(t.fmt).bc) {
             int bc = fmt_map(t.fmt).bc;
@@ -503,27 +508,23 @@ static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) 
                 uint32_t bh = (h + 3u) / 4u;
                 uint32_t dpitch = bw * 16u;
                 size_t dsize = (size_t)dpitch * bh;
-                static uint8_t *astc_scratch;
-                static size_t astc_scratch_cap;
-                if (dsize > astc_scratch_cap) {
-                    uint8_t *nb = realloc(astc_scratch, dsize);
-                    if (nb) { astc_scratch = nb; astc_scratch_cap = dsize; }
-                }
-                if (dsize <= astc_scratch_cap) {
+                uint8_t *astc_scratch = skyrim_texture_scratch_get(&texture_scratch, dsize);
+                if (astc_scratch) {
                     if (!astc_cache_lookup(bc, bytes, pitch, w, h, astc_scratch, dsize))
                         bc_to_astc_level(bc, bytes, pitch, w, h, astc_scratch);
                     [t.tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:astc_scratch
                              bytesPerRow:dpitch bytesPerImage:dsize];
+                    skyrim_texture_scratch_put(&texture_scratch, astc_scratch);
                 }
             } else {
                 uint32_t bpp = bc == 4 ? 1u : (bc == 5 ? 2u : 4u);
                 uint32_t dpitch = w * bpp;
-                uint8_t *tmp = malloc((size_t)dpitch * h);
+                uint8_t *tmp = skyrim_texture_scratch_get(&texture_scratch, (size_t)dpitch * h);
                 if (tmp) {
                     bc_decode_level(bc, bytes, pitch, w, h, tmp, dpitch);
                     [t.tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:tmp
                              bytesPerRow:dpitch bytesPerImage:(size_t)dpitch * h];
-                    free(tmp);
+                    skyrim_texture_scratch_put(&texture_scratch, tmp);
                 }
             }
         } else {
@@ -1248,7 +1249,7 @@ static void ensure_pass(D3DState *s) {
 // earlier draw. Default Metal command buffers retain their bound resources.
 static id<MTLBuffer> ring_put(const void *p, uint32_t n, uint32_t *offset) {
     uint32_t off;
-    if (skyrim_upload_offset(ring_off, n, RING_SIZE, &off)) {
+    if (skyrim_upload_offset(ring_off, n, ring_capacity, &off)) {
         if (n) memcpy((uint8_t *)ring[ring_idx].contents + off, p, n);
         ring_off = off + n;
         *offset = off;
@@ -1899,17 +1900,30 @@ static int setup_draw(D3DState *s) {
 #define BUF_STREAMING 8u                                     // uploads after which a buffer counts as streaming
 static id<MTLBuffer> static_buf(uint32_t b) __attribute__((ns_returns_not_retained));
 static id<MTLBuffer> static_buf(uint32_t b) {
-    if (G32(OBJ_F(b, B_USAGE)) & 0x200) return nil;            // D3DUSAGE_DYNAMIC
     uint32_t ups = G32(OBJ_F(b, B_UPS));
-    if (ups >= BUF_STREAMING) return nil;
+    if ((G32(OBJ_F(b, B_USAGE)) & 0x200) || ups >= BUF_STREAMING) {
+        if (host_get(b)) {
+            memset(ec.vbuf, 0, sizeof ec.vbuf);
+            host_drop(b);
+        }
+        return nil;
+    }
     __unsafe_unretained id<MTLBuffer> h = (__bridge id<MTLBuffer>)host_get(b);
     if (h && !G32(OBJ_F(b, B_DIRTY))) return h;
     uint32_t len = G32(OBJ_F(b, B_LEN));
     if (!len) return nil;
-    P32(OBJ_F(b, B_DIRTY), 0); P32(OBJ_F(b, B_UPS), ups + 1);
-    if (ups + 1 >= BUF_STREAMING) return nil;
+    if (ups + 1 >= BUF_STREAMING) {
+        // This buffer now uploads through the ring. Its old static copy is no
+        // longer useful; submitted Metal commands retain it until completion.
+        P32(OBJ_F(b, B_UPS), BUF_STREAMING);
+        memset(ec.vbuf, 0, sizeof ec.vbuf);
+        host_drop(b);
+        return nil;
+    }
     id<MTLBuffer> m = [dev newBufferWithBytes:MEM + G32(OBJ_F(b, B_DATA)) length:len options:MTLResourceStorageModeShared];
+    if (!m) return nil;  // leave dirty state intact so a later draw can retry
     host_set(b, m);
+    P32(OBJ_F(b, B_DIRTY), 0); P32(OBJ_F(b, B_UPS), ups + 1);
     return m;
 }
 
@@ -2784,7 +2798,13 @@ void d3d_backend_init(D3DState *s) {
 
     pipe_tab = calloc(PIPE_TAB, sizeof *pipe_tab); pipe_keep = [NSMutableArray array];
     samp_keep = [NSMutableArray array]; dss_keep = [NSMutableArray array];
-    for (int i = 0; i < 3; i++) ring[i] = [dev newBufferWithLength:RING_SIZE options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(FNV_PROBE)
+    ring_capacity = skyrim_ios_ring_capacity(NSProcessInfo.processInfo.physicalMemory);
+#endif
+    // Keep the original three-slot synchronization. The 0.2.2 spill path handles
+    // unusually large frames without overwriting resources or reducing quality.
+    for (int i = 0; i < 3; i++) ring[i] = [dev newBufferWithLength:ring_capacity options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+    fprintf(stderr, "[metal] upload rings: %u MiB x 3\n", ring_capacity >> 20);
     if (!dev || !queue || !ring[0] || !ring[1] || !ring[2]) {
         fprintf(stderr, "[metal] Metal device, queue, or upload buffers unavailable\n");
         abort();
