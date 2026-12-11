@@ -607,6 +607,8 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
           "QR tab layout compressed: seg=%.1f refresh=%.1f",
           authSegment.frame.size.height, refreshQRButton.frame.size.height);
 
+    UIScrollView *installationMenu=[missingVC valueForKey:@"readyMenuScroll"];
+    CHECK(installationMenu && installationMenu.hidden, "ready menu visible during installation");
     missingVC = nil;
 
     // Populate wrapped TESV.exe + Data/Skyrim.esm -> NeedsUnpack
@@ -650,7 +652,6 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
     UIScrollView *menu=[readyVC valueForKey:@"readyMenuScroll"];
     UIButton *support=[readyVC valueForKey:@"supportButton"];
     CHECK(menu && !menu.hidden && support && !support.hidden, "ready menu/support unavailable");
-    CHECK([[missingVC valueForKey:@"readyMenuScroll"] isHidden], "ready menu visible during installation");
     for(NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(852,393)],[NSValue valueWithCGSize:CGSizeMake(1194,834)]]){
         CGSize b=size.CGSizeValue;
         readyVC.view.frame=(CGRect){CGPointZero,b};
