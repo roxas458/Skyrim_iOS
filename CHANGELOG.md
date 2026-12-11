@@ -2,6 +2,8 @@
 
 ## 0.2.0 — Engine & Performance Overhaul
 
+- Build fix: use a validated NSString for compiler metadata and a typed boolean for trace logging, in both UI and headless startup.
+
 - Canonicalized equivalent Metal sampler descriptors and removed permanent retention on cache overflow; capped anisotropy at 16.
 - Disabled per-function trace writes by default in iOS game builds; `--call-trace` enables the diagnostic mode. Crash/trap handling remains in place.
 - Recorded trace mode and optimization level in IPA metadata and startup logs.

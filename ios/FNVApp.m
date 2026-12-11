@@ -451,7 +451,12 @@ static uint16_t fnv_key_button(long code) {
     FNVApplyEnvFile(docs);
     NSString *revision=[NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVBuildSourceCommit"]?:@"unknown";
     NSString *buildVersion=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]?:@"unknown";
-    fprintf(stderr,"[build] source=%s version=%s call_trace=%d opt=%s\n",revision.UTF8String,buildVersion.UTF8String, [[NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVGuestCallTraceEnabled"] boolValue], ([NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVCompilerOptimization"] ?: @"unknown").UTF8String);
+    id optValue = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVCompilerOptimization"];
+    NSString *optimization = [optValue isKindOfClass:NSString.class] ? optValue : @"unknown";
+    id traceValue = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVGuestCallTraceEnabled"];
+    BOOL callTrace = [traceValue respondsToSelector:@selector(boolValue)] && [traceValue boolValue];
+    fprintf(stderr, "[build] source=%s version=%s call_trace=%d opt=%s\n",
+            revision.UTF8String, buildVersion.UTF8String, (int)callTrace, optimization.UTF8String);
     CGSize native=UIScreen.mainScreen.nativeBounds.size;
     self.nativeSize = native;
     fnv_display_configure((unsigned)native.width,(unsigned)native.height);
@@ -624,7 +629,12 @@ static int runHeadlessCatalyst(void) {
 
     NSString *revision = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVBuildSourceCommit"] ?: @"unknown";
     NSString *buildVersion = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
-    fprintf(stderr, "[build] source=%s version=%s (headless)\n", revision.UTF8String, buildVersion.UTF8String);
+    id optValue = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVCompilerOptimization"];
+    NSString *optimization = [optValue isKindOfClass:NSString.class] ? optValue : @"unknown";
+    id traceValue = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVGuestCallTraceEnabled"];
+    BOOL callTrace = [traceValue respondsToSelector:@selector(boolValue)] && [traceValue boolValue];
+    fprintf(stderr, "[build] source=%s version=%s call_trace=%d opt=%s (headless)\n",
+            revision.UTF8String, buildVersion.UTF8String, (int)callTrace, optimization.UTF8String);
 
     CGSize headlessSize = CGSizeMake(1280, 720);
     fnv_display_configure((unsigned)headlessSize.width, (unsigned)headlessSize.height);
