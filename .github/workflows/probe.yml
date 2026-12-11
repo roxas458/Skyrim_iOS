@@ -23,6 +23,7 @@ jobs:
       - run: bash tests/run.sh
       - run: python3 tests/app_identity_test.py
       - run: python3 tests/probe_runtime_test.py
+      - run: cc -std=c11 -Wall -Wextra -Werror -I upstream/recomp/host tests/sampler_key_test.c -o /tmp/skyrim-sampler-test && /tmp/skyrim-sampler-test
       - run: python3 tools/build_ios.py probe
       - run: python3 tools/verify_ipa.py build/FNVShimProbe.ipa --target probe --receipt build/probe-validation.json
       - name: Check device platform and UIKit linkage
@@ -46,4 +47,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python3 tools/build_ios.py host-check
+      - name: Cold host build
+        run: python3 tools/build_ios.py host-check --cache build/host-objects
+      - name: Warm host build (verify reuse)
+        run: |
+          set -o pipefail
+          python3 tools/build_ios.py host-check --cache build/host-objects | tee /tmp/skyrim-warm-build.log
+          grep -E 'iOS objects: [1-9][0-9]* reused, 0 compiled' /tmp/skyrim-warm-build.log
+      - name: Diagnostic-mode host build
+        run: python3 tools/build_ios.py host-check --call-trace

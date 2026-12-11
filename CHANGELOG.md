@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — Engine & Performance Overhaul
+
+- Canonicalized equivalent Metal sampler descriptors and removed permanent retention on cache overflow; capped anisotropy at 16.
+- Disabled per-function trace writes by default in iOS game builds; `--call-trace` enables the diagnostic mode. Crash/trap handling remains in place.
+- Recorded trace mode and optimization level in IPA metadata and startup logs.
+- Fixed object-cache keys and temporary instrumented-source dependencies; atomic cache record replacement.
+- Added portable sampler regression and cold/warm/diagnostic native host build checks.
+
+No measured FPS, thermal or memory savings are claimed until matched device runs. Public CI uses only synthetic inputs; full game compilation requires locally supplied game-derived inputs.
+
 ## 0.1.1 — Native Build & Runtime Stabilization
 
 - Implemented the six missing probe-only host symbols without replacing production game diagnostics.

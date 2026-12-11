@@ -30,6 +30,7 @@
 #include "input.h"
 #include "bc_to_astc.h"
 #include "astc_cache.h"
+#include "sampler_key.h"
 
 static BOOL depth_renderable(MTLPixelFormat f);
 
@@ -1249,32 +1250,34 @@ static uint32_t ring_put(const void *p, uint32_t n) {
 }
 
 // ---- draws ----------------------------------------------------------------------------------------------
-typedef struct { uint32_t k[8]; __unsafe_unretained id<MTLSamplerState> st; } SampEnt;
+// Metal command buffers retain their bound resources. Keep at most 1024
+// additional sampler objects in the lookup table; when full, return an uncached
+// state instead of permanently retaining every subsequent descriptor.
+typedef struct { SkyrimSamplerKey key; __unsafe_unretained id<MTLSamplerState> st; } SampEnt;
 static SampEnt samp_tab[1024];
 static NSMutableArray *samp_keep;
 static id<MTLSamplerState> sampler(D3DState *s, int i, int compare) {
-    uint32_t *ss = s->ss[i];
-    uint32_t k[8] = {ss[1], ss[2], ss[3], ss[5], ss[6], ss[7], ss[10], (uint32_t)compare};
-    uint32_t h = 2166136261u; for (int j = 0; j < 8; j++) h = (h ^ k[j]) * 16777619u;
+    SkyrimSamplerKey k = skyrim_sampler_key(s->ss[i], compare);
+    uint32_t h = skyrim_sampler_hash(&k);
+    SampEnt *empty = NULL;
     for (uint32_t p = 0; p < 1024; p++) {
         SampEnt *e = &samp_tab[(h + p) & 1023];
-        if (!e->st) break;
-        if (!memcmp(e->k, k, sizeof k)) return e->st;
+        if (!e->st) { empty = e; break; }
+        if (!memcmp(&e->key, &k, sizeof k)) return e->st;
     }
     MTLSamplerDescriptor *d = [MTLSamplerDescriptor new];
     MTLSamplerAddressMode am[] = {MTLSamplerAddressModeRepeat, MTLSamplerAddressModeRepeat, MTLSamplerAddressModeMirrorRepeat,
                                   MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeClampToBorderColor, MTLSamplerAddressModeMirrorClampToEdge};
-    d.sAddressMode = am[ss[1] < 6 ? ss[1] : 1]; d.tAddressMode = am[ss[2] < 6 ? ss[2] : 1]; d.rAddressMode = am[ss[3] < 6 ? ss[3] : 1];
-    d.magFilter = ss[5] >= 2 ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-    d.minFilter = ss[6] >= 2 ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-    d.mipFilter = ss[7] == 0 ? MTLSamplerMipFilterNotMipmapped : ss[7] == 1 ? MTLSamplerMipFilterNearest : MTLSamplerMipFilterLinear;
-    d.maxAnisotropy = (ss[6] == 3 || ss[5] == 3) ? (ss[10] ? ss[10] : 1) : 1;
-    if (compare) { d.compareFunction = MTLCompareFunctionLessEqual; d.minFilter = d.magFilter = MTLSamplerMinMagFilterLinear; }
+    d.sAddressMode = am[k.address_s]; d.tAddressMode = am[k.address_t]; d.rAddressMode = am[k.address_r];
+    d.magFilter = k.mag_linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.minFilter = k.min_linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.mipFilter = k.mip == 0 ? MTLSamplerMipFilterNotMipmapped : k.mip == 1 ? MTLSamplerMipFilterNearest : MTLSamplerMipFilterLinear;
+    d.maxAnisotropy = k.anisotropy;
+    if (k.compare) d.compareFunction = MTLCompareFunctionLessEqual;
     id<MTLSamplerState> st = [dev newSamplerStateWithDescriptor:d];
-    [samp_keep addObject:st];
-    for (uint32_t p = 0; p < 1024; p++) {
-        SampEnt *e = &samp_tab[(h + p) & 1023];
-        if (!e->st) { memcpy(e->k, k, sizeof k); e->st = st; break; }
+    if (st && empty) {
+        [samp_keep addObject:st];
+        empty->key = k; empty->st = st;
     }
     return st;
 }

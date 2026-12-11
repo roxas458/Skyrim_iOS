@@ -56,12 +56,19 @@ def main():
     # -O2 is the default now; the flag is in the cache key like any other, so variants coexist.
     p.add_argument('--opt',default='-O2',help='optimisation level for every unit (default -O2)')
     p.add_argument('--version', default=os.environ.get('GITHUB_RUN_NUMBER', '1'), help='positive numeric build number')
-    p.add_argument('--no-call-trace', action='store_true', help='disable diagnostic per-function tracing')
+    trace = p.add_mutually_exclusive_group()
+    trace.add_argument('--call-trace', dest='call_trace', action='store_true', help='enable per-function diagnostic tracing')
+    trace.add_argument('--no-call-trace', dest='call_trace', action='store_false', help='disable per-function tracing (default)')
+    p.set_defaults(call_trace=False)
     args = p.parse_args()
     try:
         build_number = validate_build_number(args.version)
     except ValueError as exc:
         p.error(str(exc))
+    if any(d.split('=', 1)[0] == 'RT_CALLTRACE' for d in args.define):
+        p.error('Use --call-trace instead of --define RT_CALLTRACE')
+    if args.jobs < 1:
+        p.error('--jobs must be positive')
     probes=normalize(args.state_probes)
     hybrid=hybrid_input.normalize(args.hybrid_input,args.exe)
     matched_hybrid=set()
@@ -165,13 +172,16 @@ def main():
                 try:hashes[path]=digest(Path(path))
                 except OSError:hashes[path]=''      # gone: never matches, so never a false hit
             return hashes[path]
-        def read_deps(depfile):
+        def read_deps(depfile, compiled_source):
             # A make rule: "out.o: a.c b.h \<newline> c.h", spaces in paths escaped.
             text=depfile.read_text().replace('\\\n',' ')
             _,_,rest=text.partition(':')
             found=set()
             for token in rest.replace('\\ ','\0').split():
                 path=Path(token.replace('\0',' ')).resolve()
+                # Source content is already part of the cache key. Instrumented
+                # temporary source files vanish after every build.
+                if path == compiled_source.resolve(): continue
                 if any(root==path or root in path.parents for root in dep_roots):found.add(str(path))
             return sorted(found)
         def cache_lookup(key):
@@ -187,8 +197,8 @@ def main():
                     # nothing pointing back to here.
                     if obj.exists() and digest(obj)==entry['osha']:return str(obj)
             return None
-        def cache_store(key,depfile,built):
-            deps={path:filehash(path) for path in read_deps(depfile)}
+        def cache_store(key,depfile,built,compiled_source):
+            deps={path:filehash(path) for path in read_deps(depfile,compiled_source)}
             stamp=hashlib.sha256((key+''.join(f'{p}:{h}' for p,h in sorted(deps.items()))).encode()).hexdigest()
             obj=args.cache/(stamp+'.o')
             os.replace(built,obj)
@@ -200,7 +210,15 @@ def main():
                 except Exception:entries=[]
             # A handful of header states per unit, so flipping between two branches stays warm
             # without the cache growing without bound.
-            record.write_text(json.dumps({'entries':[entry]+entries[:5]}))
+            # Write atomically on the cache filesystem, so an interrupted build
+            # cannot leave a partial JSON record or expose it to another reader.
+            with tempfile.NamedTemporaryFile(mode='w', dir=args.cache, delete=False) as handle:
+                pending=Path(handle.name)
+                json.dump({'entries':[entry]+entries[:5]}, handle)
+            try:
+                os.replace(pending, record)
+            finally:
+                pending.unlink(missing_ok=True)
             return str(obj)
 
         def compile_one(item):
@@ -225,15 +243,15 @@ def main():
             if source.suffix=='.m': flags.append('-fobjc-arc')
             for d in args.define: flags.append('-D'+d)
             if probe: flags.append('-DFNV_PROBE')
-            elif not host_check and not args.no_call_trace: flags.append('-DRT_CALLTRACE')
-            key=hashlib.sha256(config+json.dumps(base+flags).encode()+source.name.encode()+content).hexdigest()
+            elif args.call_trace: flags.append('-DRT_CALLTRACE')
+            key=hashlib.sha256(config+json.dumps(base+flags).encode()+str(source.resolve()).encode()+content).hexdigest()
             if args.cache:
                 hit=cache_lookup(key)
                 if hit:return hit,True
             depfile=tmp/f'{idx}.d'
             run(base + flags + (['-MD','-MF',str(depfile)] if args.cache else []) +
                 ['-c',str(compiled_source),'-o',str(out)])
-            if args.cache:return cache_store(key,depfile,out),False
+            if args.cache:return cache_store(key,depfile,out,compiled_source),False
             return str(out),False
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
             compiled=list(pool.map(compile_one, enumerate(sources)))
@@ -302,6 +320,8 @@ def main():
         if not probe:
             info['FNVExecutableSHA256']=digest(args.exe)
             info['CFBundleURLTypes']=[{'CFBundleURLName':'dev.fnvshim.skygame.nxm','CFBundleURLSchemes':['nxm']}]
+        info['FNVGuestCallTraceEnabled']=bool(args.call_trace and not probe)
+        info['FNVCompilerOptimization']=args.opt
         info.update(icon_info)
         info['FNVHybridCameraSites']=[hex(site) for site in sorted(hybrid)]
         try:

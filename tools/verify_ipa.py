@@ -34,6 +34,9 @@ def verify(path, target):
         assert info['CFBundleDisplayName'] == name
         assert info['CFBundleShortVersionString'] == identity['version']
         validate_build_number(info['CFBundleVersion'])
+        assert isinstance(info['FNVGuestCallTraceEnabled'], bool)
+        assert isinstance(info['FNVCompilerOptimization'], str)
+        if target == 'probe': assert info['FNVGuestCallTraceEnabled'] is False
         assert info['CFBundleSupportedPlatforms'] == ['iPhoneOS']
         assert info['LSRequiresIPhoneOS'] is True
         assert info['UIFileSharingEnabled'] is True
@@ -70,7 +73,8 @@ def verify(path, target):
                 platform='iPhoneOS', executable_mode=oct(mode & 0o777), zip_members=len(entries),
                 has_app_icon=(prefix + 'Assets.car') in names,
                 dylibs=frameworks, unsigned=True, executable_sha256=info.get('FNVExecutableSHA256'),
-                build_source_commit=info.get('FNVBuildSourceCommit'), build_version=info.get('CFBundleVersion'))
+                build_source_commit=info.get('FNVBuildSourceCommit'), build_version=info.get('CFBundleVersion'),
+                call_trace=info['FNVGuestCallTraceEnabled'], optimization=info['FNVCompilerOptimization'])
 
 
 def main():
