@@ -666,7 +666,7 @@ static void refresh_frame_target(uint64_t now) {
         unsigned next = skyrim_thermal_target(&thermal_pacing, now,
             (int)process.thermalState, process.lowPowerModeEnabled);
         if (next != target_fps)
-            fprintf(stderr, "[pacing] target=%u thermal=%ld low_power=%d target_fps=%u\n",
+            fprintf(stderr, "[pacing] target=%u thermal=%ld low_power=%d\n",
                     next, (long)process.thermalState, (int)process.lowPowerModeEnabled);
         target_fps = next;
         return;
@@ -869,7 +869,7 @@ static void perf_report(void) {
     int memory_ok = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&memory, &n) == KERN_SUCCESS;
     double frames = frame_perf.presents ? (double)frame_perf.presents : 1;
     NSProcessInfo *process = NSProcessInfo.processInfo;
-    fprintf(stderr, "[perf] intervals=%llu interval_ms=%.2f max_interval_ms=%.2f main_cpu_ms=%.2f cpu_intervals=%llu cpu_rejected=%llu present_ms=%.2f drawable_wait_ms=%.2f inflight_wait_ms=%.2f gpu_ms=%.2f gpu_completed=%llu gpu_unknown=%llu compile_ms_total=%.2f compile_bg_ms_total=%.2f compiles=%llu+%llu upload_peak_kib=%llu footprint_mib=%.1f thermal=%ld low_power=%d\n",
+    fprintf(stderr, "[perf] intervals=%llu interval_ms=%.2f max_interval_ms=%.2f main_cpu_ms=%.2f cpu_intervals=%llu cpu_rejected=%llu present_ms=%.2f drawable_wait_ms=%.2f inflight_wait_ms=%.2f gpu_ms=%.2f gpu_completed=%llu gpu_unknown=%llu compile_ms_total=%.2f compile_bg_ms_total=%.2f compiles=%llu+%llu upload_peak_kib=%llu footprint_mib=%.1f thermal=%ld low_power=%d target_fps=%u\n",
         (unsigned long long)frame_perf.intervals,
         frame_perf.intervals ? frame_perf.wall_ns / (1e6 * frame_perf.intervals) : -1,
         frame_perf.max_interval_ns / 1e6,
