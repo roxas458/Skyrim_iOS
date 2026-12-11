@@ -1,4 +1,16 @@
-# SKYgame — Skyrim on iPad and iPhone
+# Skyrim_iOS — Native Skyrim for iPhone and iPad
+
+> An independent, community-developed continuation of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios), maintained by [roxas458](https://github.com/roxas458).
+
+## About the project
+
+Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scratch. Our goal is to improve performance, frame pacing, memory usage, thermal behavior, mobile controls, and the launcher experience while preserving compatibility with the original game and existing port features.
+
+**Special thanks to [Arefaris](https://github.com/Arefaris)** for developing SKYgame and granting permission to use and develop upon the original project's source code, as reported by the project maintainer. The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
+
+**Development status:** upstream integration. The improvements described above are development goals, not verified new features. Existing build names and installation instructions refer to the upstream SKYgame application until rebranding is implemented.
+
+## Technical overview
 
 A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit DirectX 9 "Oldrim", build `1.9.32.0.8`, Steam AppID `72850`), built by **static recompilation**: the game's x86 machine code is translated to C ahead of time and compiled directly into the app, so nothing is emulated or JIT-compiled at runtime. Direct3D 9 translates straight to **Metal** — no Wine, no DXVK, no MoltenVK, one layer.
 
@@ -6,7 +18,7 @@ A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit 
 
 ---
 
-## Screenshots
+## Upstream screenshots
 
 | iOS Launcher | In-Game Gameplay (Riverwood) |
 |---|---|
@@ -14,7 +26,7 @@ A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit 
 
 ---
 
-## Features
+## Inherited features
 
 - **Built-in iOS Launcher & Auto-Unpacker (`SKYgame`):**
   - Supports **two installation methods**: copy your own PC Skyrim installation via Files / Finder / USB, or sign in via Steam (**Password + Steam Guard** or **QR Code**) directly in the launcher to download your owned Steam depots.
@@ -46,9 +58,9 @@ A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit 
 
 ---
 
-## Performance ("Where it stands")
+## Upstream performance baseline
 
-Measured directly on the author's **iPad (`iPad15,7`, A16)** running **65% render scale** (`1534×1066` → `2360×1640` via MetalFX, `Low` graphics preset, `Half` textures, ASTC 4×4 cache + precompiled shader cache):
+Reported by Arefaris from tests on the original project's **iPad (`iPad15,7`, A16)** running **65% render scale** (`1534×1066` → `2360×1640` via MetalFX, `Low` graphics preset, `Half` textures, ASTC 4×4 cache + precompiled shader cache):
 
 | Device / Build | Result |
 |---|---|
@@ -58,7 +70,7 @@ Measured directly on the author's **iPad (`iPad15,7`, A16)** running **65% rende
 | **iPhone 15 (`iPhone15,4`, A16)** — Active gameplay (`162s`, `8,437` frames, up to `1,426` draws/frame, `65%` scale `1660×764` → `2556×1178` MetalFX, `Low`/`Half`, precompiled shaders, live ASTC 4×4 fallback) | **52.2 FPS average**, **52.6 FPS median** (`37.5%` at `≥ 58 FPS`, `60.0%` at `≥ 50 FPS`, `92.5%` at `≥ 40 FPS`), `12.3 ms` CPU / `15.1 ms` GPU avg, `~1.65 GB` RAM avg (`~2.1 GB` peak), `thermal=2`. Menus/Journal: **57.4 FPS avg**, **60.1 FPS median** |
 | **Mac (Apple Silicon)** | Runs natively as a Mac Catalyst `.app` (`SKYgame.app`) |
 
-> Verified on the author's own hardware, not guaranteed across every iOS device or OS version.
+> Reported by the upstream author; these are not independent Skyrim_iOS benchmarks and are not guaranteed across devices or OS versions.
 
 ---
 
@@ -173,7 +185,10 @@ python3 tests/virtual_alloc_test.py         # guest virtual memory allocator
 
 ## Credits
 
-Code from these projects is used here:
+- **[roxas458](https://github.com/roxas458)** — Skyrim_iOS project owner and maintainer.
+- **[Arefaris](https://github.com/Arefaris)** — original SKYgame iOS port developer and upstream project author.
+
+The following upstream projects also provide foundational code:
 
 | Project | Author | What it provides |
 |---|---|---|
