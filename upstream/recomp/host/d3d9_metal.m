@@ -33,6 +33,7 @@
 #include "sampler_key.h"
 #include "metal_resource_keys.h"
 #include "metal_memory_policy.h"
+#include "frame_pacing_policy.h"
 
 static BOOL depth_renderable(MTLPixelFormat f);
 
@@ -643,6 +644,36 @@ typedef struct {
     uint64_t presents, present_ns, drawable_ns, inflight_ns, upload_peak;
 } FramePerf;
 static FramePerf frame_perf;
+static SkyrimThermalPacing thermal_pacing;
+static unsigned target_fps = 60;
+static int pacing_novsync = -1;
+static int pacing_adaptive = -1;
+static uint64_t pacing_sample_ns;
+static int pacing_sample_valid;
+
+// Only the serialized presenter updates this state. Offscreen benchmarks and
+// desktop builds retain their original 60 Hz target unless explicitly uncapped.
+static void refresh_frame_target(uint64_t now) {
+    if (pacing_novsync < 0) pacing_novsync = getenv("FNV_NOVSYNC") != NULL;
+    if (pacing_adaptive < 0) pacing_adaptive = getenv("FNV_DISABLE_THERMAL_PACING") == NULL;
+    if (pacing_novsync) { target_fps = 0; return; }
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(FNV_PROBE)
+    if (layer && pacing_adaptive) {
+        if (pacing_sample_valid && now >= pacing_sample_ns &&
+            now - pacing_sample_ns < 1000000000ull) return;
+        pacing_sample_ns = now; pacing_sample_valid = 1;
+        NSProcessInfo *process = NSProcessInfo.processInfo;
+        unsigned next = skyrim_thermal_target(&thermal_pacing, now,
+            (int)process.thermalState, process.lowPowerModeEnabled);
+        if (next != target_fps)
+            fprintf(stderr, "[pacing] target=%u thermal=%ld low_power=%d target_fps=%u\n",
+                    next, (long)process.thermalState, (int)process.lowPowerModeEnabled);
+        target_fps = next;
+        return;
+    }
+#endif
+    target_fps = 60;
+}
 static uint64_t perf_gpu_ns, perf_gpu_count, perf_gpu_unavailable, perf_last_stall;
 static pthread_mutex_t perf_gpu_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t perf_thread_cpu_ns(void) {
@@ -852,7 +883,7 @@ static void perf_report(void) {
         __atomic_load_n(&compile_bg_ns, __ATOMIC_RELAXED) / 1e6,
         (unsigned long long)__atomic_load_n(&compile_fg_count, __ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&compile_bg_count, __ATOMIC_RELAXED),
-        (unsigned long long)(frame_perf.upload_peak / 1024), memory_ok ? memory.phys_footprint / 1048576.0 : -1, (long)process.thermalState, (int)process.lowPowerModeEnabled);
+        (unsigned long long)(frame_perf.upload_peak / 1024), memory_ok ? memory.phys_footprint / 1048576.0 : -1, (long)process.thermalState, (int)process.lowPowerModeEnabled, target_fps);
     perf_last_stall = stall_ns; perf_reset_window(&frame_perf);
 }
 // FNV_GPU_CAPTURE=<path.gputrace>: capture one frame with Metal's own tooling and write it
@@ -2837,6 +2868,7 @@ void host_pump_events(void) { fnv_wait_active(); }
 static void d3d_backend_present_impl(D3DState *s) {
     @autoreleasepool {
         uint64_t present_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        refresh_frame_target(present_start);
         uint64_t present_thread = 0; pthread_threadid_np(NULL, &present_thread);
         // A frame's compiling happens in its draws, which are over by the time Present is
         // entered. The old baseline was taken here and read again a few lines below, so it
@@ -2904,8 +2936,9 @@ static void d3d_backend_present_impl(D3DState *s) {
         if (drawable && final_tex && !presented_directly) blit(final_tex, drawable.texture, 0, 0, 1);
         if (final_tex) rec_frame(final_tex);
         if (drawable) {
-            if (!getenv("FNV_NOVSYNC") && fnv_display_refresh() > 62) {
-                [cmd presentDrawable:drawable afterMinimumDuration:1.0 / 60.5];
+            if (target_fps == 30 || (target_fps == 60 && fnv_display_refresh() > 62)) {
+                // Use Metal's scheduling rather than sleeping on a VSync surface.
+                [cmd presentDrawable:drawable afterMinimumDuration:1.0 / (double)target_fps];
             } else {
                 [cmd presentDrawable:drawable];
             }
@@ -2966,26 +2999,20 @@ void d3d_backend_readback(D3DState *s, uint32_t a, uint32_t b) { LOCKED_BEGIN d3
 void d3d_backend_created(uint32_t o) { LOCKED_BEGIN d3d_backend_created_impl(o); LOCKED_END }
 void d3d_backend_dirty(uint32_t o) { LOCKED_BEGIN d3d_backend_dirty_impl(o); LOCKED_END }
 void d3d_backend_release(uint32_t o) { LOCKED_BEGIN d3d_backend_release_impl(o); LOCKED_END }
+// Headless / non-VSync only. Use a monotonic relative sleep, with EINTR
+// handling. Rebase to actual wake time to avoid bursts after a slow frame.
 static void pace_60fps(void) {
-    static int novsync = -1;
-    if (novsync < 0) novsync = getenv("FNV_NOVSYNC") != NULL;
-    if (novsync) return;
-    static uint64_t prev_ns;
-    const uint64_t step_ns = 16666667ull; // 60 Hz ceiling keeps Skyrim Havok physics stable
+    if (getenv("FNV_NOVSYNC")) return;
+    static _Thread_local uint64_t previous_ns;
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    if (!prev_ns) { prev_ns = now; return; }
-    uint64_t target = prev_ns + step_ns;
-    if (now < target) {
-        uint64_t rem = target - now;
-        if (rem > 1000000ull) {
-            struct timespec ts = { (time_t)((rem - 500000ull) / 1000000000ull), (long)((rem - 500000ull) % 1000000000ull) };
-            nanosleep(&ts, NULL);
-        }
-        while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < target) {}
-        prev_ns = target;
-    } else {
-        prev_ns = now;
+    uint64_t delay = skyrim_frame_delay(previous_ns, now, 60);
+    if (delay) {
+        struct timespec remaining = {
+            (time_t)(delay / 1000000000ull), (long)(delay % 1000000000ull)
+        };
+        while (nanosleep(&remaining, &remaining) && errno == EINTR) {}
     }
+    previous_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 void d3d_backend_present(D3DState *s) {
     static uint64_t frames;

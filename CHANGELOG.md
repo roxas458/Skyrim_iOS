@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.4 — Advanced Frame Pacing & Thermal Optimization
+
+- Sample iOS thermal state and Low Power Mode at most once per second; target 30 FPS under serious/critical pressure or Low Power Mode.
+- Return to a 60 FPS target after 20 seconds of continuous nominal thermal samples without Low Power Mode; suspend gaps and backwards clocks reset recovery.
+- Use Metal presentation scheduling on a drawable surface; preserve VSync and the existing diagnostic uncapped bypass.
+- Replace software pacing busy-spins with interruptible sleeps and rebase after a late frame.
+- Report the current FPS target with existing frame diagnostics. Add portable pacing/hysteresis regression tests.
+
+Thermal adaptation is enabled by default on device builds (can be disabled with FNV_DISABLE_THERMAL_PACING=1). Headless, probe and desktop targets retain their previous 60 FPS ceiling. No resolution, texture quality, guest timing, Havok code or render settings changed. Actual FPS, frame-time distribution and thermal improvement require device measurements.
+
+
 ## 0.2.3 — Advanced Memory & Resource Management
 
 - Select a 64, 128 or 192 MiB per-slot upload ring on iOS by physical memory; keep three slots and the safe overflow path. Desktop and probe capacities are unchanged.
