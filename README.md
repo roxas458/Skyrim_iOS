@@ -6,7 +6,7 @@
 
 Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scratch. Our goal is to improve performance, frame pacing, memory usage, thermal behavior, mobile controls, and the launcher experience while preserving compatibility with the original game and existing port features.
 
-**Special thanks to [Arefaris](https://github.com/Arefaris)** for developing SKYgame and granting permission to use and develop upon the original project's source code, as reported by the project maintainer. The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
+**Skyrim_iOS is based on the source code of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios).** The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
 
 **Development status:** upstream integration. The improvements described above are development goals, not verified new features. Existing build names and installation instructions refer to the upstream SKYgame application until rebranding is implemented.
 
