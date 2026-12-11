@@ -17,6 +17,7 @@ static NSString *const kLegacyKey = @"fnv.layout.overrides.v1";
 static NSString *const kSetPlay = @"play", *const kSetMenu = @"menu";
 static NSString *const kKeyX = @"x", *const kKeyY = @"y", *const kKeySize = @"size";
 static NSString *const kKeyHide = @"hide";
+static NSString *const kKeyOpacity = @"opacity";
 static NSString *const kStickZoneKey = @"stickZone";
 static NSString *const kLegacyHidePlay = @"hidePlay", *const kLegacyHideMenu = @"hideMenu";
 
@@ -235,6 +236,8 @@ static FNVControlOverride DefaultOverride(void) {
     // Kept even when false: with a device profile underneath, "shown" is a real decision that
     // has to outweigh a profile that hides this control, and absence means "no opinion".
     if ([d[kKeyHide] isKindOfClass:NSNumber.class]) out[kKeyHide] = @([d[kKeyHide] boolValue]);
+    NSNumber *alpha=d[kKeyOpacity];
+    if ([alpha isKindOfClass:NSNumber.class] && isfinite(alpha.doubleValue)) out[kKeyOpacity]=@(Clamp(alpha.doubleValue,0.25,1));
     return out;
 }
 
@@ -279,6 +282,7 @@ static FNVControlOverride DefaultOverride(void) {
     if (top[kKeyX]) { out[kKeyX] = top[kKeyX]; out[kKeyY] = top[kKeyY]; }
     if (top[kKeySize]) out[kKeySize] = top[kKeySize];
     if (top[kKeyHide]) out[kKeyHide] = top[kKeyHide];
+    if (top[kKeyOpacity]) out[kKeyOpacity] = top[kKeyOpacity];
     return out;
 }
 
@@ -338,6 +342,9 @@ static FNVControlOverride DefaultOverride(void) {
     if (fabs(size - baseSize) > 0.005) e[kKeySize] = @(size);
     if (!FNVControlIsEssential(c) && o.hidden != [base[kKeyHide] boolValue]) e[kKeyHide] = @(o.hidden);
 
+    // A position/size/visibility edit must not erase the opacity edit.
+    NSNumber *alpha = _entries[@(c->id)][SetKey(set)][kKeyOpacity];
+    if (alpha) e[kKeyOpacity] = alpha;
     [self storeSetEntry:e forKey:@(c->id) inSet:set];
 }
 
@@ -378,6 +385,128 @@ static FNVControlOverride DefaultOverride(void) {
 
 - (BOOL)isStickZoneModifiedInSet:(FNVLayoutSet)set {
     return _entries[kStickZoneKey][SetKey(set)] != nil;
+}
+
+- (CGFloat)opacityForControl:(const FNVControl *)c inSet:(FNVLayoutSet)set {
+    NSNumber *alpha=[self entryForControl:c inSet:set][kKeyOpacity];
+    return alpha ? Clamp(alpha.doubleValue,0.25,1) : 1;
+}
+- (void)setOpacity:(CGFloat)value forControl:(const FNVControl *)c inSet:(FNVLayoutSet)set {
+    if (!isfinite(value)) return;
+    NSString *key=@(c->id), *sk=SetKey(set);
+    NSMutableDictionary *e=[(_entries[key][sk] ?: @{}) mutableCopy];
+    NSNumber *base=_profile[key][sk][kKeyOpacity];
+    value=Clamp(value,0.25,1);
+    if (fabs(value-(base?base.doubleValue:1))<0.005) [e removeObjectForKey:kKeyOpacity];
+    else e[kKeyOpacity]=@(value);
+    [self storeSetEntry:e forKey:key inSet:set];
+}
+
+- (NSString *)exportLayoutInSpace:(FNVLayoutSpace)space {
+    if (space.safe.size.width<=0 || space.safe.size.height<=0) return nil;
+    NSMutableDictionary *layout=[NSMutableDictionary dictionary];
+    for (NSUInteger i=0;i<kFNVControlCount;i++) {
+        const FNVControl *c=&kFNVControls[i];
+        NSMutableDictionary *sets=[NSMutableDictionary dictionary];
+        for (NSInteger n=0;n<2;n++) {
+            FNVLayoutSet set=(FNVLayoutSet)n;
+            if (!FNVControlInSet(c,set)) continue;
+            FNVControlOverride o=[self overrideForControl:c inSet:set];
+            // Export resolved defaults as well as edited positions; the file can
+            // therefore be used on another device with a different default profile.
+            CGPoint point=o.hasPosition ? CGPointMake(space.safe.origin.x+o.fx*space.safe.size.width,
+                                                       space.safe.origin.y+o.fy*space.safe.size.height)
+                                       : FNVLayoutDefaultCenter(c,space);
+            sets[SetKey(set)]=@{@"x":@(Clamp((point.x-space.safe.origin.x)/space.safe.size.width,0,1)),
+                @"y":@(Clamp((point.y-space.safe.origin.y)/space.safe.size.height,0,1)),
+                @"size":@(o.size), @"hide":@(!FNVControlIsEssential(c)&&o.hidden),
+                @"opacity":@([self opacityForControl:c inSet:set])};
+        }
+        layout[@(c->id)]=sets;
+    }
+    NSMutableDictionary *zones=[NSMutableDictionary dictionary];
+    for(NSInteger n=0;n<2;n++){
+        FNVStickZoneOverride z=[self stickZoneOverrideInSet:(FNVLayoutSet)n];
+        zones[SetKey((FNVLayoutSet)n)]=@{@"x":@(z.hasPosition?z.fx:FNV_STICK_ZONE_FRACTION*0.5),
+                                        @"y":@(z.hasPosition?z.fy:0.5)};
+    }
+    layout[kStickZoneKey]=zones;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@1,@"layout":layout}
+                                                options:NSJSONWritingSortedKeys error:NULL];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
+- (BOOL)importLayoutJSON:(NSString *)json {
+    if (![json isKindOfClass:NSString.class] || json.length>65536) return NO;
+    NSData *data=[json dataUsingEncoding:NSUTF8StringEncoding];
+    id root=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![root isKindOfClass:NSDictionary.class] || ![root[@"version"] isEqual:@1] ||
+        ![root[@"layout"] isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *incoming=root[@"layout"];
+    if (!incoming.count || incoming.count>kFNVControlCount+1) return NO;
+    NSMutableDictionary *next=[_entries mutableCopy];
+    for (NSString *key in incoming) {
+        const FNVControl *c=NULL;
+        BOOL zone=[key isEqualToString:kStickZoneKey];
+        for(NSUInteger i=0;i<kFNVControlCount;i++) if([key isEqualToString:@(kFNVControls[i].id)]){c=&kFNVControls[i];break;}
+        if (!zone&&!c) return NO;
+        id raw=incoming[key];
+        if (![raw isKindOfClass:NSDictionary.class] || ![raw count]) return NO;
+        NSMutableDictionary *sets=[(next[key] ?: @{}) mutableCopy];
+        for(NSString *sk in raw){
+            if (![sk isEqual:kSetPlay]&&![sk isEqual:kSetMenu]) return NO;
+            FNVLayoutSet set=[sk isEqual:kSetMenu]?FNVLayoutSetMenu:FNVLayoutSetPlay;
+            if(c&&!FNVControlInSet(c,set))return NO;
+            id fields=raw[sk];
+            if(![fields isKindOfClass:NSDictionary.class]||[fields count]!=(zone?2:5))return NO;
+            NSArray *keys=zone?@[kKeyX,kKeyY]:@[kKeyX,kKeyY,kKeySize,kKeyHide,kKeyOpacity];
+            for(NSString *k in keys){
+                id v=fields[k];
+                if(![v isKindOfClass:NSNumber.class]||!isfinite([v doubleValue]))return NO;
+            }
+            if([fields[kKeyX] doubleValue]<0||[fields[kKeyX] doubleValue]>1||
+               [fields[kKeyY] doubleValue]<0||[fields[kKeyY] doubleValue]>1)return NO;
+            NSMutableDictionary *clean=[[[self class] sanitisedSet:fields] mutableCopy];
+            if(c){
+                CGFloat lo,hi;FNVControlSizeRange(c,&lo,&hi);
+                clean[kKeySize]=@(Clamp([clean[kKeySize] doubleValue],lo,hi));
+                if(FNVControlIsEssential(c))clean[kKeyHide]=@NO;
+            }
+            sets[sk]=clean;
+        }
+        next[key]=sets;
+    }
+    // Commit once, after the entire document has validated. Invalid data cannot
+    // partially overwrite a user's layout.
+    _entries=next;[self changed];[self flush];return YES;
+}
+
+- (BOOL)applyGameplayPreset:(NSString *)name {
+    BOOL tablet=[name isEqualToString:@"Tablet"];
+    BOOL minimal=[name isEqualToString:@"Exploration"];
+    if(!tablet&&!minimal&&![name isEqualToString:@"Mobile"])return NO;
+    NSDictionary *phone=FNVLayoutProfileForModel(@"iPhone15,4");
+    if(!phone)return NO;
+    NSMutableDictionary *next=[_entries mutableCopy];
+    for(NSUInteger i=0;i<kFNVControlCount;i++){
+        const FNVControl *c=&kFNVControls[i];
+        if(!FNVControlInSet(c,FNVLayoutSetPlay))continue;
+        NSString *key=@(c->id);
+        NSMutableDictionary *fields=[(phone[key][kSetPlay] ?: @{}) mutableCopy];
+        // Tablet keeps the same logical groups but positions the movement and
+        // actions further inboard for a larger grip.
+        if(tablet&&fields[kKeyX]){
+            double x=[fields[kKeyX] doubleValue];
+            fields[kKeyX]=@(x<0.4?0.04+x: x>0.6?x-0.04:x);
+        }
+        fields[kKeySize]=@1;fields[kKeyOpacity]=@1;
+        fields[kKeyHide]=@(minimal&&(!strcmp(c->id,"pov")||!strcmp(c->id,"shout")||!strcmp(c->id,"favorites")));
+        NSMutableDictionary *sets=[(next[key] ?: @{}) mutableCopy];
+        sets[kSetPlay]=fields;next[key]=sets;
+    }
+    NSMutableDictionary *zone=[(next[kStickZoneKey] ?: @{}) mutableCopy];
+    zone[kSetPlay]=@{kKeyX:@0.2,kKeyY:@0.5};next[kStickZoneKey]=zone;
+    _entries=next;[self changed];[self flush];return YES;
 }
 
 - (void)resetAll {

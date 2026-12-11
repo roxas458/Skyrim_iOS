@@ -337,6 +337,31 @@ static void TestSetMembership(void) {
     }
 }
 
+static void TestLayoutExchange(void) {
+    FNVLayoutStore *st=FNVLayoutStore.shared;[st resetAll];
+    const FNVControl *jump=Find("jump"),*primary=Find("primary");
+    [st setOpacity:0.5 forControl:jump inSet:FNVLayoutSetPlay];
+    FNVControlOverride o=[st overrideForControl:jump inSet:FNVLayoutSetPlay];
+    o.hasPosition=YES;o.fx=0.32;o.fy=0.8;
+    [st setOverride:o forControl:jump inSet:FNVLayoutSetPlay];
+    CHECK(NEAR([st opacityForControl:jump inSet:FNVLayoutSetPlay],0.5),"geometry edit lost opacity");
+    CHECK(NEAR([st opacityForControl:primary inSet:FNVLayoutSetMenu],1),"opacity leaked to menu");
+    [st flush]; FNVLayoutStore *fresh=[FNVLayoutStore new];
+    CHECK(NEAR([fresh opacityForControl:jump inSet:FNVLayoutSetPlay],0.5),"opacity persistence");
+    FNVLayoutSpace sp=Space(CGRectMake(0,0,1194,834),UIEdgeInsetsZero,1);
+    NSString *json=[st exportLayoutInSpace:sp];
+    [st resetAll];
+    CHECK([st importLayoutJSON:json],"round-trip layout import");
+    CHECK(NEAR([st opacityForControl:jump inSet:FNVLayoutSetPlay],0.5),"round-trip opacity");
+    CHECK(![st importLayoutJSON:@"{\"version\":1,\"layout\":{\"unknown\":{}}}"],"invalid control accepted");
+    CHECK(NEAR([st opacityForControl:jump inSet:FNVLayoutSetPlay],0.5),"invalid import mutated layout");
+    [st setOpacity:0.75 forControl:primary inSet:FNVLayoutSetMenu];
+    CHECK([st applyGameplayPreset:@"Exploration"],"preset rejected");
+    CHECK([st overrideForControl:Find("favorites") inSet:FNVLayoutSetPlay].hidden,"exploration preset");
+    CHECK(NEAR([st opacityForControl:primary inSet:FNVLayoutSetMenu],0.75),"preset changed menu");
+    [st resetAll];[st flush];
+}
+
 static void TestResetAndPersistence(void) {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
     FNVLayoutStore *st = FNVLayoutStore.shared; [st resetAll]; [st flush];
@@ -2612,6 +2637,7 @@ int main(void) {
         TestPlacementPerSet();
         TestHiddenPerSet();
         TestResetAndPersistence();
+        TestLayoutExchange();
         TestMigrationFromV1();
         TestDeviceProfile();
         TestShippedProfilesAreWellFormed();

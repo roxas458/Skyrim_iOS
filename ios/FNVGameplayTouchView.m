@@ -202,7 +202,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         v.bounds = CGRectMake(0, 0, rad * 2, rad * 2);
         v.center = place.center;
         v.layer.cornerRadius = rad;
-        v.alpha = self.controlOpacity;
+        v.alpha = MAX(0.15,self.controlOpacity * [FNVLayoutStore.shared opacityForControl:c inSet:FNVLayoutSetForMode(mode)]);
         if (v.arrows) {
             CGFloat g = rad * 0.52, box = rad * 0.52;
             CGPoint at[4] = {{0, -g}, {0, g}, {-g, 0}, {g, 0}};
@@ -247,7 +247,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     _stickThumb.bounds = CGRectMake(0, 0, thumbRadius * 2, thumbRadius * 2);
     if (!_moveTouch) _stickThumb.center = _moveOrigin;
     _stickThumb.layer.cornerRadius = thumbRadius;
-    _stickRing.alpha = _stickThumb.alpha = self.controlOpacity;
+    _stickRing.alpha = _stickThumb.alpha = MAX(0.15,self.controlOpacity * [FNVLayoutStore.shared opacityForControl:stick inSet:FNVLayoutSetForMode(stickMode)]);
 }
 
 // ---- control hit testing -----------------------------------------------------------------

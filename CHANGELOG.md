@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.2 — Advanced HUD & Layout Editor
+
+- Persist per-control opacity multipliers in the existing v2 layout schema, independently for gameplay and menus. Geometry edits preserve opacity; reset restores the device default.
+- Add an opacity menu (25/50/75/100%) to the selected-control inspector, and apply it to the native HUD and joystick.
+- Add Mobile, Tablet and Exploration gameplay presets with confirmation. Menus are preserved.
+- Copy a versioned JSON snapshot to the clipboard and import pasted JSON after validating the entire document. Invalid input leaves existing settings untouched.
+- Mark overlapping simultaneously visible controls with orange outlines in the editor; keep user positions unchanged rather than moving controls without consent.
+- Extend device layout export and native regression tests for opacity, exchange and preset isolation.
+
+Preset ergonomics and the editor on physical devices still need validation. Overlap warnings are advisory, not automatic collision resolution. No game assets or gameplay changes.
+
+
 ## 0.3.1 — Advanced Touch & Camera Controls
 
 - Default to relative swipe-driven analog camera input, with immediate updates on touch movement and a short decay when motion stops. Keep the legacy held-stick camera as a selectable mode.

@@ -149,6 +149,13 @@ CGRect FNVLayoutStickZone(const FNVControl *stick, FNVLayoutSet set, FNVLayoutSp
 - (void)resetStickZoneInSet:(FNVLayoutSet)set;
 - (BOOL)isStickZoneModifiedInSet:(FNVLayoutSet)set;
 
+// Opacity multiplier is independent of geometry and global opacity.
+- (CGFloat)opacityForControl:(const FNVControl *)c inSet:(FNVLayoutSet)set;
+- (void)setOpacity:(CGFloat)value forControl:(const FNVControl *)c inSet:(FNVLayoutSet)set;
+// Versioned JSON snapshot of both layouts, including effective positions.
+- (NSString *)exportLayoutInSpace:(FNVLayoutSpace)space;
+- (BOOL)importLayoutJSON:(NSString *)json;
+- (BOOL)applyGameplayPreset:(NSString *)name;
 - (void)resetAll;                       // back to the table, for both sets
 - (BOOL)hasAnyOverrides;
 - (BOOL)isModifiedControl:(const FNVControl *)c inSet:(FNVLayoutSet)set;

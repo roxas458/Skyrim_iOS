@@ -22,7 +22,7 @@ import argparse, json, plistlib, re, subprocess, sys, tempfile
 from pathlib import Path
 
 SETS = ('play', 'menu')
-FIELDS = ('x', 'y', 'size', 'hide')
+FIELDS = ('x', 'y', 'size', 'hide', 'opacity')
 # The order controls appear in kFNVControls, so a pasted block reads like the table does.
 ORDER = ['stick', 'primary', 'lhand', 'weapon', 'jump', 'sneak', 'pov', 'shout', 'sprint',
          'tabl', 'tabr', 'xbutton', 'journal', 'stats', 'interact', 'favorites']
@@ -60,7 +60,7 @@ def merge(base, over):
             got = out.setdefault(cid, {}).setdefault(s, {})
             if 'x' in fields:
                 got['x'], got['y'] = fields['x'], fields['y']
-            for key in ('size', 'hide'):
+            for key in ('size', 'hide', 'opacity'):
                 if key in fields:
                     got[key] = fields[key]
     return out

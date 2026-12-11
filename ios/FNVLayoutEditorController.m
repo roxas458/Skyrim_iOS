@@ -1,4 +1,5 @@
 #import "FNVLayoutEditorController.h"
+#import "FNVLayoutProfiles.h"
 #import "FNVSettings.h"
 
 // A stand-in for one control. Round, like the real ones, and hit-tested as a circle so two
@@ -96,7 +97,7 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
     UILabel *_inspTitle, *_inspSub, *_inspNote, *_sizeValue, *_shownLabel;
     UISlider *_sizeSlider;
     UISwitch *_shown;
-    UIButton *_resetOne;
+    UIButton *_resetOne, *_opacityButton;
     UIStackView *_inspStack;
 }
 
@@ -172,10 +173,10 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
     [_setPicker addTarget:self action:@selector(setChanged) forControlEvents:UIControlEventValueChanged];
 
     UIButtonConfiguration *rc = [UIButtonConfiguration plainButtonConfiguration];
-    rc.title = @"Reset to Defaults";
+    rc.title = @"Layouts";
     rc.baseForegroundColor = UIColor.systemRedColor;
     _resetAll = [UIButton buttonWithConfiguration:rc primaryAction:nil];
-    [_resetAll addTarget:self action:@selector(confirmResetAll) forControlEvents:UIControlEventTouchUpInside];
+    [_resetAll addTarget:self action:@selector(showLayoutActions) forControlEvents:UIControlEventTouchUpInside];
 
     UIButtonConfiguration *dc = [UIButtonConfiguration filledButtonConfiguration];
     dc.title = @"Done";
@@ -253,7 +254,11 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
     // the panel that edits a button used to be 260 pt tall, which on a phone held sideways is
     // most of the screen.
     UIStackView *left = [[UIStackView alloc] initWithArrangedSubviews:@[head, sizeRow, shownRow]];
-    UIStackView *right = [[UIStackView alloc] initWithArrangedSubviews:@[_inspNote, _resetOne]];
+    _opacityButton=[UIButton buttonWithConfiguration:[UIButtonConfiguration plainButtonConfiguration] primaryAction:nil];
+    _opacityButton.showsMenuAsPrimaryAction=YES;
+    UIStackView *actions=[[UIStackView alloc] initWithArrangedSubviews:@[_resetOne,_opacityButton]];
+    actions.distribution=UIStackViewDistributionFillProportionally;
+    UIStackView *right = [[UIStackView alloc] initWithArrangedSubviews:@[_inspNote, actions]];
     for (UIStackView *g in @[left, right]) { g.axis = UILayoutConstraintAxisVertical; g.spacing = 8; }
     _inspStack = [[UIStackView alloc] initWithArrangedSubviews:@[left, right]];
     _inspStack.axis = UILayoutConstraintAxisVertical; _inspStack.spacing = 8;
@@ -326,10 +331,21 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
         BOOL sel = d == _selected;
         // A hidden control stays on the canvas, faint and dashed in spirit, because it is the
         // only way to get it back.
-        d.alpha = p.hidden ? 0.3 : alpha;
+        d.alpha = p.hidden ? 0.3 : MAX(0.55, alpha * [FNVLayoutStore.shared opacityForControl:c inSet:set]);
         d.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:p.hidden ? 0.15 : 0.45];
         d.layer.borderColor = (sel ? UIColor.systemYellowColor : [UIColor.whiteColor colorWithAlphaComponent:0.7]).CGColor;
         d.layer.borderWidth = sel ? 3.5 : 1.5;
+    }
+    // Warn only for controls that can actually be visible together. Do not
+    // silently reposition a user's custom layout.
+    for(FNVEditorDisc *a in _discs){
+        if(a.hidden || a==_selected || FNVLayoutResolve(a.control,set,sp).hidden)continue;
+        for(FNVEditorDisc *b in _discs){
+            if(a==b||b.hidden||!(a.control->modes&b.control->modes)||FNVLayoutResolve(b.control,set,sp).hidden)continue;
+            if(hypot(a.center.x-b.center.x,a.center.y-b.center.y)<(a.bounds.size.width+b.bounds.size.width)*0.5-1){
+                a.layer.borderColor=UIColor.systemOrangeColor.CGColor;break;
+            }
+        }
     }
 }
 
@@ -358,7 +374,7 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
         // Compact is the same bar with the sentence gone and the long button shortened. The
         // sentence is a courtesy; the buttons are not.
         UIButtonConfiguration *rc = _resetAll.configuration;
-        rc.title = compact ? @"Reset" : @"Reset to Defaults";
+        rc.title = compact ? @"Layouts" : @"Layouts";
         _resetAll.configuration = rc;
         _hint.hidden = compact || _selected != nil || _zoneSelected;
         CGSize fit = [_barStack systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
@@ -428,6 +444,7 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
     if (_zoneSelected) {
         _inspTitle.text = @"Stick Zone";
         _inspSub.text = @"touch area";
+        _opacityButton.hidden=YES;
         _sizeSlider.enabled = NO;
         _sizeSlider.value = 1.0;
         _sizeValue.text = @"\u2014";
@@ -448,6 +465,23 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
     BOOL anchored = FNVControlIsAnchored(c), essential = FNVControlIsEssential(c);
     BOOL both = FNVControlInSet(c, FNVLayoutSetPlay) && FNVControlInSet(c, FNVLayoutSetMenu);
 
+    _opacityButton.hidden=NO;
+    CGFloat alpha=[FNVLayoutStore.shared opacityForControl:c inSet:set];
+    UIButtonConfiguration *ac=_opacityButton.configuration;
+    ac.title=[NSString stringWithFormat:@"Opacity %.0f%%",alpha*100];_opacityButton.configuration=ac;
+    NSMutableArray *choices=[NSMutableArray array];
+    __weak typeof(self) weak=self;
+    for(NSNumber *value in @[@0.25,@0.50,@0.75,@1.0]){
+        UIAction *action=[UIAction actionWithTitle:[NSString stringWithFormat:@"%.0f%%",value.doubleValue*100]
+            image:nil identifier:nil handler:^(UIAction *unused){
+                typeof(self) strong=weak;if(!strong||!strong->_selected)return;
+                [FNVLayoutStore.shared setOpacity:value.doubleValue forControl:strong->_selected.control inSet:[strong currentSet]];
+                [strong refreshInspector];[strong layoutDiscs];[strong placeChrome];
+            }];
+        action.state=fabs(alpha-value.doubleValue)<0.005?UIMenuElementStateOn:UIMenuElementStateOff;
+        [choices addObject:action];
+    }
+    _opacityButton.menu=[UIMenu menuWithTitle:@"Button opacity" children:choices];
     BOOL stick = c->kind == FNVControlStick;
     _inspTitle.text = [self captionFor:c];
     _inspSub.text = stick ? @"movement"
@@ -597,6 +631,58 @@ static CGRect PlacePanel(CGSize size, CGRect safe, BOOL bottomFirst,
     [self refreshInspector];
     [self layoutDiscs];
     [self placeChrome];
+}
+
+- (void)refreshAfterLayoutChange {
+    if (_selected || _zoneSelected) [self refreshInspector];
+    [self layoutDiscs]; [self placeChrome];
+}
+
+- (void)confirmPreset:(NSString *)name {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Use %@ layout?",name]
+        message:@"Replaces the Gameplay layout only. Menu controls are kept. Copy your current layout first to keep a backup." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Apply" style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){
+        [FNVLayoutStore.shared applyGameplayPreset:name];[self refreshAfterLayoutChange];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)importLayout {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Import layout JSON"
+        message:@"Paste a layout copied from Skyrim_iOS. Imported controls replace their current settings." preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Layout JSON";f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAlert=a;
+    [a addAction:[UIAlertAction actionWithTitle:@"Import" style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){
+        if([FNVLayoutStore.shared importLayoutJSON:weakAlert.textFields.firstObject.text]){
+            [self refreshAfterLayoutChange];
+        }else{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIAlertController *error=[UIAlertController alertControllerWithTitle:@"Invalid layout"
+                    message:@"No settings were changed. Copy a valid Skyrim_iOS layout and try again." preferredStyle:UIAlertControllerStyleAlert];
+                [error addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:error animated:YES completion:nil];
+            });
+        }
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)showLayoutActions {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Control layouts"
+        message:@"Orange outlines mark overlapping controls." preferredStyle:UIAlertControllerStyleActionSheet];
+    for(NSString *name in @[@"Mobile",@"Tablet",@"Exploration"]){
+        [a addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){[self confirmPreset:name];}]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Copy layout JSON" style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){
+        NSString *json=[FNVLayoutStore.shared exportLayoutInSpace:[self space]];
+        if(json)UIPasteboard.generalPasteboard.string=json;
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Import layout JSON" style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){[self importLayout];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Reset to Defaults" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *unused){[self confirmResetAll];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView=_resetAll;
+    a.popoverPresentationController.sourceRect=_resetAll.bounds;
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)confirmResetAll {
