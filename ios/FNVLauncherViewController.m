@@ -709,7 +709,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     self.editionLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
     self.editionLabel.textColor=[UIColor colorWithWhite:0.88 alpha:1];
     self.editionLabel.numberOfLines=0;
-    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0.4.0.1";
+    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVDevelopmentVersion"] ?: [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0.4.0.1";
     self.editionLabel.text=[NSString stringWithFormat:@"Native iOS edition · %@\n%@",version,UIDevice.currentDevice.systemVersion.length?[NSString stringWithFormat:@"iOS %@",UIDevice.currentDevice.systemVersion]:@"Apple device"];
     [leftCol addArrangedSubview:self.editionLabel];
 

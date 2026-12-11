@@ -8,7 +8,7 @@
 - Place the menu in its own safe-area-constrained scroll view; preserve original setup state transitions, callbacks, Steam authentication, optimization and mod organizer.
 - Add a project support alert and repository link, plus ready/missing-state and phone/tablet layout regression assertions. Enable the existing launcher test suite in CI.
 
-The background asset is unchanged. Dedicated file/save pages, localization, additional animations and physical-device visual validation are deferred. No game files or Steam behavior are changed.
+The internal development version remains 0.4.0.1; iOS CFBundleShortVersionString uses 0.4.0 with the build number stored separately. The background asset is unchanged. Dedicated file/save pages, localization, additional animations and physical-device visual validation are deferred. No game files or Steam behavior are changed.
 
 
 ## 0.3.4 — Native Mobile Interaction & Input Polish

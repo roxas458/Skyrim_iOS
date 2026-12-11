@@ -32,7 +32,8 @@ def verify(path, target):
         assert info['CFBundleIdentifier'] == identity['bundle_id']
         assert info['CFBundleName'] == name
         assert info['CFBundleDisplayName'] == name
-        assert info['CFBundleShortVersionString'] == identity['version']
+        assert info['CFBundleShortVersionString'] == identity['bundle_version']
+        assert info['FNVDevelopmentVersion'] == identity['version']
         validate_build_number(info['CFBundleVersion'])
         assert isinstance(info['FNVGuestCallTraceEnabled'], bool)
         assert isinstance(info['FNVCompilerOptimization'], str)

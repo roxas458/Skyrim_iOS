@@ -11,6 +11,7 @@ def app_identity(target):
         # Keep upstream identifiers until a tested data migration is available.
         "bundle_id": "dev.fnvshim." + target,
         "version": VERSION,
+        "bundle_version": ".".join(VERSION.split(".")[:3]),
     }
 
 def validate_build_number(value):
