@@ -8,10 +8,12 @@ import plistlib
 import stat
 import struct
 import zipfile
+from app_identity import app_identity, validate_build_number
 
 
 def verify(path, target):
-    name = 'FNVShimProbe' if target == 'probe' else 'SKYgame'
+    identity = app_identity(target)
+    name = identity['name']
     prefix = f'Payload/{name}.app/'
     with zipfile.ZipFile(path) as archive:
         bad = archive.testzip()
@@ -27,7 +29,11 @@ def verify(path, target):
                 raise ValueError('Unsafe ZIP member path')
         info = plistlib.loads(archive.read(prefix + 'Info.plist'))
         assert info['CFBundleExecutable'] == name
-        assert info['CFBundleIdentifier'] == 'dev.fnvshim.' + target
+        assert info['CFBundleIdentifier'] == identity['bundle_id']
+        assert info['CFBundleName'] == name
+        assert info['CFBundleDisplayName'] == name
+        assert info['CFBundleShortVersionString'] == identity['version']
+        validate_build_number(info['CFBundleVersion'])
         assert info['CFBundleSupportedPlatforms'] == ['iPhoneOS']
         assert info['LSRequiresIPhoneOS'] is True
         assert info['UIFileSharingEnabled'] is True

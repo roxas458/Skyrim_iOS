@@ -20,7 +20,7 @@ python3 tools/build.py game \
   --exe "$EXE" \
   --codec-prefix "$WORK/codecs-ios/prefix" \
   --hybrid-input "$CAMERA_PROFILE_JSON"
-python3 tools/verify_ipa.py build/SKYgame.ipa --target game
+python3 tools/verify_ipa.py build/Skyrim_iOS.ipa --target game
 ```
 
 Full-game translated C and a verified camera profile must already exist. The

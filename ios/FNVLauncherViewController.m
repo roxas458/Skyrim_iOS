@@ -633,7 +633,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [self.view addSubview:leftCol];
 
     UILabel *kicker = [UILabel new];
-    kicker.text = @"THE ELDER SCROLLS V";
+    kicker.text = @"NATIVE iOS EDITION";
     kicker.font = [UIFont systemFontOfSize:(compactPhone ? 11.5 : 13) weight:UIFontWeightSemibold];
     kicker.textColor = [UIColor colorWithRed:0.85 green:0.67 blue:0.38 alpha:1.0];
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:kicker.text];
@@ -1036,7 +1036,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
         self.guideLabel.text =
             @"Install Skyrim (2011) in either way:\n\n"
             @"• Sign in with Steam: Use Password + Steam Guard or scan the QR code to verify ownership and download.\n\n"
-            @"• Manual PC Copy (no Steam sign-in): Transfer your purchased PC copy of Skyrim (2011) into Files → On My iPad / iPhone → SKYgame → Skyrim, then tap Recheck Folder.";
+            @"• Manual PC Copy (no Steam sign-in): Transfer your purchased PC copy of Skyrim (2011) into Files → On My iPad / iPhone → Skyrim_iOS → Skyrim, then tap Recheck Folder.";
     }
 
     if (unpacking && self.unpackingInFlight) {

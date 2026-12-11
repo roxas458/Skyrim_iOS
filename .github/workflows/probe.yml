@@ -1,5 +1,15 @@
 name: Build iPhone shim probe
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/app_identity.py'
+      - 'tools/build_ios.py'
+      - 'tools/verify_ipa.py'
+      - 'tests/app_identity_test.py'
+      - 'ios/**'
+      - '.github/workflows/probe.yml'
 permissions:
   contents: read
 jobs:
@@ -9,7 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash tests/run.sh
-      - run: python3 tools/build.py probe
+      - run: python3 tests/app_identity_test.py
+      - run: python3 tools/build_ios.py probe
       - run: python3 tools/verify_ipa.py build/FNVShimProbe.ipa --target probe --receipt build/probe-validation.json
       - name: Check device platform and UIKit linkage
         run: |

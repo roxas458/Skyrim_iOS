@@ -16,6 +16,7 @@ from native_codecs import validate as validate_codecs
 import hybrid_input
 import skse_hooks
 import build_skse_plugin_pack
+from app_identity import app_identity, validate_build_number
 
 ROOT = Path(__file__).resolve().parents[1]
 R = ROOT / 'upstream/recomp'
@@ -54,7 +55,13 @@ def main():
     # alternative. Six interleaved runs put the frame median at 30.6 ms against 28.1 for -O2, so
     # -O2 is the default now; the flag is in the cache key like any other, so variants coexist.
     p.add_argument('--opt',default='-O2',help='optimisation level for every unit (default -O2)')
+    p.add_argument('--version', default=os.environ.get('GITHUB_RUN_NUMBER', '1'), help='positive numeric build number')
+    p.add_argument('--no-call-trace', action='store_true', help='disable diagnostic per-function tracing')
     args = p.parse_args()
+    try:
+        build_number = validate_build_number(args.version)
+    except ValueError as exc:
+        p.error(str(exc))
     probes=normalize(args.state_probes)
     hybrid=hybrid_input.normalize(args.hybrid_input,args.exe)
     matched_hybrid=set()
@@ -95,7 +102,8 @@ def main():
             for stale in args.cache.glob('*.o'):stale.unlink(missing_ok=True)
             (args.cache/'manifest.json').unlink(missing_ok=True)
             print('object cache: cleared, the key has changed',flush=True)
-    name = 'FNVShimProbe' if probe else 'SKYgame'
+    identity = app_identity(args.target)
+    name = identity['name']
     sources = [I/'FNVApp.m',I/'FNVGameplayTouchView.m',I/'FNVPad.c',I/'FNVDisplay.c',H/'d3d9_metal.m']
     sources += [I/f for f in ('FNVSettings.m','FNVGameGraphics.m','FNVSettingsCoordinator.m','FNVSettingsViewController.m','FNVLayoutStore.m','FNVLayoutEditorController.m','FNVLayoutProfiles.m')]
     if probe:
@@ -217,7 +225,7 @@ def main():
             if source.suffix=='.m': flags.append('-fobjc-arc')
             for d in args.define: flags.append('-D'+d)
             if probe: flags.append('-DFNV_PROBE')
-            elif not host_check: flags.append('-DRT_CALLTRACE')
+            elif not host_check and not args.no_call_trace: flags.append('-DRT_CALLTRACE')
             key=hashlib.sha256(config+json.dumps(base+flags).encode()+source.name.encode()+content).hexdigest()
             if args.cache:
                 hit=cache_lookup(key)
@@ -278,8 +286,8 @@ def main():
                 icon_info=plistlib.loads(partial.read_bytes())
         if codec:shutil.copytree(codec/'licenses',app/'Licenses')
         info=dict(CFBundleDevelopmentRegion='en',CFBundleExecutable=name,CFBundleName=name,CFBundleDisplayName=name,
-                  CFBundleIdentifier='dev.fnvshim.'+args.target,CFBundlePackageType='APPL',CFBundleVersion=os.environ.get('GITHUB_RUN_NUMBER','1'),
-                  CFBundleShortVersionString='0.1',CFBundleInfoDictionaryVersion='6.0',MinimumOSVersion='18.0',
+                  CFBundleIdentifier=identity['bundle_id'],CFBundlePackageType='APPL',CFBundleVersion=build_number,
+                  CFBundleShortVersionString=identity['version'],CFBundleInfoDictionaryVersion='6.0',MinimumOSVersion='18.0',
                   CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1,2],LSRequiresIPhoneOS=True,
                   UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,UILaunchScreen={},
                   UISupportedInterfaceOrientations=['UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],

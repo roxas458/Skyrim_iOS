@@ -8,13 +8,13 @@ Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scra
 
 **Skyrim_iOS is based on the source code of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios).** The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
 
-**Development status:** upstream integration. The improvements described above are development goals, not verified new features. Existing build names and installation instructions refer to the upstream SKYgame application until rebranding is implemented.
+**Development status: 0.1.0 — Project Foundation.** The app package and launcher branding are updated in source; native builds and device validation are pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
 
 ## Technical overview
 
 A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit DirectX 9 "Oldrim", build `1.9.32.0.8`, Steam AppID `72850`), built by **static recompilation**: the game's x86 machine code is translated to C ahead of time and compiled directly into the app, so nothing is emulated or JIT-compiled at runtime. Direct3D 9 translates straight to **Metal** — no Wine, no DXVK, no MoltenVK, one layer.
 
-**Bring your own game:** this repository and `SKYgame.ipa` contain no copyrighted game assets (`Data/`, `.bsa`, `.esm`, textures, audio) or saves.
+**Bring your own game:** this repository and `Skyrim_iOS.ipa` contain no copyrighted game assets (`Data/`, `.bsa`, `.esm`, textures, audio) or saves.
 
 ---
 
@@ -28,7 +28,7 @@ A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit 
 
 ## Inherited features
 
-- **Built-in iOS Launcher & Auto-Unpacker (`SKYgame`):**
+- **Built-in iOS Launcher & Auto-Unpacker (`Skyrim_iOS`):**
   - Supports **two installation methods**: copy your own PC Skyrim installation via Files / Finder / USB, or sign in via Steam (**Password + Steam Guard** or **QR Code**) directly in the launcher to download your owned Steam depots.
   - Built-in **SteamStub v2.1 unpacker** automatically unpacks `TESV.exe` on-device when needed and verifies executable integrity.
 - **Built-In Mod Organizer (MO2-Style VFS) & Nexus Mods Browser:**
@@ -68,13 +68,13 @@ Reported by Arefaris from tests on the original project's **iPad (`iPad15,7`, A1
 | Frame timing (`iPad15,7`) | `8.3–9.3 ms` main-thread CPU average, `15.6–15.8 ms` GPU average, **thermal state `0`** (no throttling) |
 | Resident RAM (`iPad15,7`) | **~1.4–1.7 GB** (`1,512 MB` avg, down from `~1.9+ GB` before ASTC 4×4) |
 | **iPhone 15 (`iPhone15,4`, A16)** — Active gameplay (`162s`, `8,437` frames, up to `1,426` draws/frame, `65%` scale `1660×764` → `2556×1178` MetalFX, `Low`/`Half`, precompiled shaders, live ASTC 4×4 fallback) | **52.2 FPS average**, **52.6 FPS median** (`37.5%` at `≥ 58 FPS`, `60.0%` at `≥ 50 FPS`, `92.5%` at `≥ 40 FPS`), `12.3 ms` CPU / `15.1 ms` GPU avg, `~1.65 GB` RAM avg (`~2.1 GB` peak), `thermal=2`. Menus/Journal: **57.4 FPS avg**, **60.1 FPS median** |
-| **Mac (Apple Silicon)** | Runs natively as a Mac Catalyst `.app` (`SKYgame.app`) |
+| **Mac (Apple Silicon)** | Runs natively as a Mac Catalyst `.app` (`Skyrim_iOS.app`) |
 
 > Reported by the upstream author; these are not independent Skyrim_iOS benchmarks and are not guaranteed across devices or OS versions.
 
 ---
 
-## Installing `SKYgame.ipa` (End Users)
+## Installing `Skyrim_iOS.ipa` (End Users)
 
 ### Requirements
 - **iPhone or iPad running iOS / iPadOS 18.0 or later**.
@@ -84,9 +84,9 @@ Reported by Arefaris from tests on the original project's **iPad (`iPad15,7`, A1
 - A sideloading / signing tool to install an unsigned IPA on your device (**AltStore**, **SideStore**, **Sideloadly**, **LiveContainer**, or **Xcode** with an Apple ID).
 
 ### Step 1: Install the App
-1. Download **`SKYgame.ipa`** from the repository's **Releases** page (or build it locally — see *Building from Source* below).
-2. Sign and install `SKYgame.ipa` onto your iPhone or iPad using AltStore, SideStore, Sideloadly, LiveContainer, or Xcode.
-3. Launch **SKYgame** once so iOS creates the app's `Documents` folder and displays the setup screen.
+1. Build **`Skyrim_iOS.ipa`** locally (see *Building from Source* below), or use a verified project release when available.
+2. Sign and install `Skyrim_iOS.ipa` onto your iPhone or iPad using AltStore, SideStore, Sideloadly, LiveContainer, or Xcode.
+3. Launch **Skyrim_iOS** once so iOS creates the app's `Documents` folder and displays the setup screen.
 
 ### Step 2: Add Your Copy of Skyrim (Choose One Method)
 
@@ -94,22 +94,22 @@ Reported by Arefaris from tests on the original project's **iPad (`iPad15,7`, A1
 1. On a PC with **Skyrim (2011, LE)** installed, locate your Skyrim folder containing `TESV.exe`, `Data/`, and `.ini` files.
 2. Transfer those files into the app's `Skyrim` directory:
    ```text
-   Files → On My iPad / iPhone → SKYgame → Skyrim/
+   Files → On My iPad / iPhone → Skyrim_iOS → Skyrim/
      ├── TESV.exe
      ├── Data/            (Skyrim.esm, Update.esm, .bsa archives, DLCs)
      └── *.ini            (Skyrim_default.ini, etc.)
    ```
-   You can copy them over USB using **Finder → iPad/iPhone → Files → SKYgame**, over AirDrop / Files app, or via `afcclient --container <bundle-id>` (`libimobiledevice`).
-3. Return to the **SKYgame** launcher and tap **Recheck Folder**.
+   You can copy them over USB using **Finder → iPad/iPhone → Files → Skyrim_iOS**, over AirDrop / Files app, or via `afcclient --container <bundle-id>` (`libimobiledevice`).
+3. Return to the **Skyrim_iOS** launcher and tap **Recheck Folder**.
    - If your `TESV.exe` still has SteamStub DRM, the launcher unpacks it automatically on-device into the runnable binary.
 
 #### Option B — Sign In with Steam (Password + Steam Guard or QR Code)
-1. Open **SKYgame** — the launcher displays a **Sign In with Steam** card with two modes:
+1. Open **Skyrim_iOS** — the launcher displays a **Sign In with Steam** card with two modes:
    - **Password + Steam Guard** *(works directly on a single iPhone)*: enter your Steam username and password, then approve the login notification in the **Steam Mobile App** on your phone (or enter the 5-character Steam Guard code / email code).
      - Your password is encrypted in-memory with Steam's ≥2048-bit RSA public key (`PKCS#1`), wiped immediately from memory and UI fields (`UITextField` & UTF-8 buffer) before the request is sent, and is **never** stored anywhere.
    - **QR Code** *(great for iPad)*: scan the QR code using the **Steam Mobile App** on your phone.
    - Both methods authenticate directly over HTTPS/WSS (`api.steampowered.com` / Valve CM WebSockets), and only the resulting session refresh token is stored in the **device-only iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`, excluded from backups) — and only after verifying your account owns Skyrim (2011, AppID `72850`).
-2. Once license ownership (`72850`) is verified, **SKYgame** downloads the official depots straight from Steam's CDN servers, verifies chunk SHA-1 hashes, and unpacks `TESV.exe`. Downloads support pause/resume via checkpoints if interrupted.
+2. Once license ownership (`72850`) is verified, **Skyrim_iOS** downloads the official depots straight from Steam's CDN servers, verifies chunk SHA-1 hashes, and unpacks `TESV.exe`. Downloads support pause/resume via checkpoints if interrupted.
 3. *(Optional)* Signing in also enables **Steam Cloud Save Sync** in **Graphics Settings → Steam Cloud** (configure how many recent saves to sync: `3`, `5`, `10`, or `All`).
 
 ### Step 3: One-Time First-Launch Optimization
@@ -134,10 +134,10 @@ The static translation of `TESV.exe` is shared with the macOS build and produced
 That generates the translated C sources in `~/Library/Caches/skyrim-macos/translate-<sha>/generated` (see [`docs/MACOS-PORT.md`](docs/MACOS-PORT.md) for flags). Then build the iOS IPA or Mac Catalyst `.app`:
 
 ```sh
-scripts/build-ios.sh                                 # builds unsigned build/SKYgame.ipa
-scripts/build-mac.sh                                 # builds build-catalyst/SKYgame.app
+scripts/build-ios.sh                                 # builds unsigned build/Skyrim_iOS.ipa
+scripts/build-mac.sh                                 # builds build-catalyst/Skyrim_iOS.app
 scripts/run-mac.sh                                   # launches Mac Catalyst build
-python3 tools/verify_ipa.py build/SKYgame.ipa --target game
+python3 tools/verify_ipa.py build/Skyrim_iOS.ipa --target game
 ```
 
 ---

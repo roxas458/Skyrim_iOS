@@ -3,7 +3,11 @@
 # script, so the tree can be moved or cloned anywhere.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-$HOME/Documents/Xcode-beta.app/Contents/Developer}"
+# Respect an explicitly selected Xcode, otherwise use the system selection.
+if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+    echo "Select a full Xcode installation with xcode-select or DEVELOPER_DIR." >&2
+    exit 1
+fi
 [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
 GEN="${SKYRIM_GENERATED:-$HOME/Library/Caches/skyrim-macos/translate-d97eb0cc0cee/generated}"

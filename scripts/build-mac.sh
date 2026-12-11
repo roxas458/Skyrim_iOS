@@ -3,7 +3,11 @@
 # The repository root is found from this script, so the tree can be moved or cloned anywhere.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-$HOME/Documents/Xcode-beta.app/Contents/Developer}"
+# Respect an explicitly selected Xcode, otherwise use the system selection.
+if ! xcrun --sdk macosx --show-sdk-path >/dev/null 2>&1; then
+    echo "Select a full Xcode installation with xcode-select or DEVELOPER_DIR." >&2
+    exit 1
+fi
 [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
 # Inputs that live outside the repository: the translated sources, the player's own TESV.exe,
