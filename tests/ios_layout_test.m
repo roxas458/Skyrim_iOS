@@ -35,6 +35,9 @@ int fnv_pad_connected(void) { return g_pad; }
 // onTick -- the only caller, and not run here -- treats as "change nothing".
 static int g_padCalls; static uint16_t g_padMask; static int g_padDown;
 void fnv_pad_button(uint16_t mask, int down) { g_padMask = mask; g_padDown = down; g_padCalls++; }
+static int g_finishedTapCalls;
+void fnv_pad_finish_button(uint16_t mask){g_finishedTapCalls++;fnv_pad_button(mask,0);}
+void fnv_pad_cancel_taps(uint16_t mask){(void)mask;}
 static int g_triggerRight, g_triggerDown;
 void fnv_pad_trigger(int right, int down) { g_triggerRight=right; g_triggerDown=down; g_padCalls++; }
 void fnv_pad_reset(void) {}
@@ -1122,8 +1125,13 @@ static void TestNoGestures(void) {
     CHECK(g_padCalls==1 && g_padDown==1, "duplicate press changed binding");
     Up(v,duplicate);
     CHECK(g_padCalls==1 && g_padDown==1, "duplicate release cancelled owner's action");
+    int tapsBefore=g_finishedTapCalls;
     Up(v,owner);
-    CHECK(g_padCalls==2 && !g_padDown, "owner release did not release action");
+    CHECK(g_padCalls==2 && !g_padDown && g_finishedTapCalls==tapsBefore+1, "owner release did not complete tap");
+    FakeTouch *cancelled=Down(v,pp.center.x,pp.center.y);
+    tapsBefore=g_finishedTapCalls;
+    [v touchesCancelled:[NSSet setWithObject:cancelled] withEvent:nil];
+    CHECK(!g_padDown && g_finishedTapCalls==tapsBefore,"cancelled touch was buffered");
     [v setValue:@YES forKey:@"_weaponDrawn"];
     [v setNeedsLayout];[v layoutIfNeeded];
     FakeTouch *attack=Down(v,pp.center.x,pp.center.y);

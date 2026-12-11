@@ -13,6 +13,10 @@ void fnv_move(float right, float forward);
 void fnv_pad_state(int16_t *x, int16_t *y, uint32_t *packet);
 void fnv_use_analog(int enabled);
 void fnv_pad_button(uint16_t mask, int down);
+// Normal release may preserve a completed, not-yet-polled digital tap once.
+// Cancelled touches must use fnv_pad_button(mask,0) instead.
+void fnv_pad_finish_button(uint16_t mask);
+void fnv_pad_cancel_taps(uint16_t mask);
 void fnv_pad_trigger(int right, int down);
 // Camera look as right-stick deflection. Skyrim ignores mouse movement while
 // bGamepadEnable is set, so the look region drives the stick instead.

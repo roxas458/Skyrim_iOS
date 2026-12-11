@@ -17,6 +17,7 @@
 @property (nonatomic) NSInteger index;
 @property (nonatomic, strong) UILabel *caption;
 @property (nonatomic, strong) UIImageView *glyph;
+@property (nonatomic, copy) NSString *glyphName;
 @property (nonatomic, strong) NSArray<UILabel *> *arrows;   // d-pad only: up, down, left, right
 @end
 @implementation FNVControlView @end
@@ -68,7 +69,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     if (!strcmp(c->id,"sprint")) return @"forward.fill";
     if (!strcmp(c->id,"shout")) return @"waveform";
     if (!strcmp(c->id,"pov")) return @"eye";
-    if (!strcmp(c->id,"favorites")) return @"star";
+    if (!strcmp(c->id,"favorites")) return @"star.fill";
     if (!strcmp(c->id,"journal")) return @"book";
     if (!strcmp(c->id,"stats")) return mode ? @"chevron.backward" : @"line.3.horizontal";
     return nil; // retain explicit labels for menu tabs and character creation
@@ -123,7 +124,11 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         l.textColor = UIColor.whiteColor;
         l.textAlignment = NSTextAlignmentCenter;
         l.adjustsFontSizeToFitWidth = YES;
-        l.minimumScaleFactor = 0.6;
+        l.minimumScaleFactor = 0.65;
+        l.layer.shadowColor=UIColor.blackColor.CGColor;
+        l.layer.shadowOpacity=0.85;
+        l.layer.shadowRadius=1.5;
+        l.layer.shadowOffset=CGSizeMake(0,1);
         [v addSubview:l];
         v.caption = l;
         v.glyph = [[UIImageView alloc] initWithFrame:CGRectZero];
@@ -229,8 +234,11 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             continue;
         }
         NSString *symbol = HUDSymbol(c, _weaponDrawn, _gameMode);
-        UIImage *image = symbol ? [UIImage systemImageNamed:symbol] : nil;
-        v.glyph.image = image;
+        if (symbol != v.glyphName && ![symbol isEqualToString:v.glyphName]) {
+            v.glyphName=symbol;
+            v.glyph.image=symbol?[UIImage systemImageNamed:symbol]:nil;
+        }
+        UIImage *image=v.glyph.image;
         v.glyph.hidden = !image;
         if (image) {
             CGFloat d = rad * 0.80;
@@ -239,7 +247,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         } else {
             v.caption.frame = CGRectInset(v.bounds, 4, MAX(0, rad - 11));
         }
-        v.caption.font = [UIFont systemFontOfSize:MAX(8.0, rad * 0.28) weight:UIFontWeightSemibold];
+        v.caption.font = [UIFont systemFontOfSize:MAX(9.0, rad * 0.30) weight:UIFontWeightSemibold];
     }
 
     // The stick is an entry in the control table like the buttons, so where its ring rests, how
@@ -274,6 +282,16 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         CGFloat d = hypot(dx, dy), rad = v.bounds.size.width / 2;
         if (d <= rad && d < bestD) { bestD = d; best = v.index; }
     }
+    if (best>=0) return best;
+    // Only expand small controls, and only after checking every exact target.
+    // Avoid stealing a hit from a neighboring button.
+    for(FNVControlView *v in _controls){
+        if(v.hidden)continue;
+        CGFloat rad=v.bounds.size.width/2;
+        if(rad>=22)continue;
+        CGFloat d=hypot(p.x-v.center.x,p.y-v.center.y);
+        if(d<=rad+MIN(5.0,22-rad)&&d<bestD){best=v.index;bestD=d;}
+    }
     return best;
 }
 
@@ -299,7 +317,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
 }
 
-- (void)setControl:(NSInteger)i down:(BOOL)down {
+- (void)setControl:(NSInteger)i down:(BOOL)down preserveTap:(BOOL)preserveTap {
     const FNVControl *c = &kFNVControls[i];
     if (c->toggle) {
         // A latching button acts on the press and ignores the release, so the finger is free
@@ -325,6 +343,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         // changes weapon/menu state while the finger is held.
         if (down) _primaryUsesTrigger = _weaponDrawn && !_gameMode;
         if (_primaryUsesTrigger) fnv_pad_trigger(1, down);
+        else if (!down && preserveTap) fnv_pad_finish_button(0x1000);
         else fnv_pad_button(0x1000, down);
         if (!down) _primaryUsesTrigger = NO;   // Activate in play, Accept in a menu
         break;
@@ -334,7 +353,8 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     case FNVControlStick:
         return;                   // a zone, not a button: nothing to press, and no view to tint
     default:
-        fnv_pad_button(c->mask, down);
+        if (!down && preserveTap) fnv_pad_finish_button(c->mask);
+        else fnv_pad_button(c->mask, down);
         if (down && !_gameMode && FNVHUDMenuShortcut(c->mask))
             _menuRequestedAt = CACurrentMediaTime();
         // Ready Weapon changes what the primary button does, but the overlay does not decide
@@ -374,7 +394,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         if (index && FNVHUDReleaseForWeapon(&kFNVControls[index.unsignedIntegerValue],drawn))
             [release addObject:touch];
     }
-    [self releaseTouches:release];
+    [self releaseTouches:release preserveTap:NO];
+    // Activate and Drawn-state Use share A. Do not replay an old interaction
+    // against a different context after the weapon state changes.
+    fnv_pad_cancel_taps(0x1000);
 }
 
 // ---- touches -----------------------------------------------------------------------------
@@ -391,7 +414,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             [_pressed setObject:@(i) forKey:touch];
             [_pressOrigins setObject:[NSValue valueWithCGPoint:p] forKey:touch];
             if (kFNVControls[i].kind == FNVControlDPad) [self dpadTo:p in:_controls[(NSUInteger)i]];
-            else [self setControl:i down:YES];
+            else [self setControl:i down:YES preserveTap:NO];
             [self feedbackForAcceptedPress];
             continue;
         }
@@ -472,11 +495,11 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     _lookDeflect = CGVectorMake(dx * scale, dy * scale);
 }
 
-- (void)releaseTouches:(NSSet<UITouch *> *)touches {
+- (void)releaseTouches:(NSSet<UITouch *> *)touches preserveTap:(BOOL)preserveTap {
     for (UITouch *touch in touches) {
         NSNumber *held = [_pressed objectForKey:touch];
         if (held) {
-            [self setControl:held.integerValue down:NO];
+            [self setControl:held.integerValue down:NO preserveTap:preserveTap];
             [_pressed removeObjectForKey:touch];
             [_pressOrigins removeObjectForKey:touch];
             if (_dragTouch == touch) {
@@ -495,8 +518,8 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         }
     }
 }
-- (void)touchesEnded:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self releaseTouches:t]; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self releaseTouches:t]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self releaseTouches:t preserveTap:YES]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self releaseTouches:t preserveTap:NO]; }
 
 - (void)resetTouches {
     // Drop the latches first, so the loop below really does release every button rather than
@@ -509,7 +532,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         lv.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.26];
         lv.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.42].CGColor;
     }
-    [self releaseTouches:[NSSet setWithArray:_pressed.keyEnumerator.allObjects]];
+    [self releaseTouches:[NSSet setWithArray:_pressed.keyEnumerator.allObjects] preserveTap:NO];
     _dpadMask=0;
     [_pressed removeAllObjects];
     [_pressOrigins removeAllObjects];

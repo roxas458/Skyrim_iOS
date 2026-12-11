@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.4 — Native Mobile Interaction & Input Polish
+
+- Preserve a completed, unpolled digital button press for the next XInput snapshot (expires after 100 ms). Already-polled holds, triggers, sprint latches and cancelled touches retain immediate release behavior. A fresh press supersedes an earlier buffered tap on the same button.
+- Discard delayed interaction taps when weapon state changes; clear pending input during layout/context reset. Physical controller state remains independent.
+- Improve small-button hit testing with an exact-target-first pass and up to 5 points of additional margin. Existing button positions and sizes are unchanged.
+- Improve captions with a slightly larger minimum size and subtle contrast shadow. Cache the native symbol for each control across relayouts; Favorites gets a filled star.
+- Extend native multitouch and portable real-pad regression tests for completed versus cancelled taps, expiry, reset, multiple distinct buttons and immediate trigger release.
+
+Buffering is bounded and intentionally coalesces very fast repeated taps on the same button; it is not a full event queue. Native direct shortcuts for inventory/map/magic, game-specific container operations and exact interaction latency still require device verification. No new guest-memory offsets, gameplay changes or asset redistribution.
+
+
 ## 0.3.3 — Contextual Controls & Haptics
 
 - Add native UIKit impact feedback on accepted button presses on active, supported iPhones, with Off/Light/Medium/Strong settings and a 45 ms cooldown. No feedback for rejected duplicate touches or button release; no invented hit/loot detection.

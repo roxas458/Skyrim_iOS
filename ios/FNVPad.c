@@ -15,6 +15,11 @@ static int16_t x, y;
 static uint32_t packet;
 static int analog;
 static uint16_t buttons;
+static uint16_t unsampled_buttons, pending_taps;
+// A completed tap is delivered at most once to XInput, and expires rather
+// than arriving late after a stalled game. No buffering of triggers or latches.
+#define TAP_BUFFER_NS 100000000ull
+static uint64_t tap_expires[16];
 static uint8_t triggers[2];
 
 // Physical controller
@@ -111,13 +116,21 @@ int fnv_pad_connected(void) {
 void fnv_pad_snapshot(FNVPadState *state) {
     pthread_mutex_lock(&lock);
     FNVPadState out;
+    uint64_t now = now_ns();
+    uint16_t pulses = pending_taps;
+    for (unsigned i=0;i<16;i++)
+        if ((pulses&(1u<<i)) && now>=tap_expires[i]) pulses&=(uint16_t)~(1u<<i);
+    if (pulses!=pending_taps) ++packet;
     out.packet = packet + physical.packet;
-    out.buttons = (uint16_t)(buttons | physical.buttons);
+    out.buttons = (uint16_t)(buttons | physical.buttons | pulses);
+    unsampled_buttons=0; // the current level has reached the guest
+    pending_taps=0;
+    if (pulses) ++packet; // next poll sees the release and a new packet
     out.left_trigger  = triggers[0] > physical.left_trigger  ? triggers[0] : physical.left_trigger;
     out.right_trigger = triggers[1] > physical.right_trigger ? triggers[1] : physical.right_trigger;
     out.lx = physical.lx ? physical.lx : x;
     out.ly = physical.ly ? physical.ly : y;
-    int fresh = look_ns && (now_ns() - look_ns) < LOOK_HOLD_NS;
+    int fresh = look_ns && (now - look_ns) < LOOK_HOLD_NS;
     out.rx = physical.rx ? physical.rx : (fresh ? look_x : 0);
     out.ry = physical.ry ? physical.ry : (fresh ? look_y : 0);
     *state = out;
@@ -127,9 +140,11 @@ void fnv_pad_snapshot(FNVPadState *state) {
 void fnv_pad_reset(void) {
     fnv_move(0, 0);
     pthread_mutex_lock(&lock);
-    if (buttons || triggers[0] || triggers[1]) {
+    if (buttons || pending_taps || triggers[0] || triggers[1]) {
         buttons = 0; triggers[0] = triggers[1] = 0; packet++;
     }
+    unsampled_buttons=pending_taps=0;
+    memset(tap_expires,0,sizeof tap_expires);
     if (look_x || look_y) packet++;
     look_x = look_y = 0; look_ns = 0;
     // Resetting the overlay must not cancel an independent controller.
@@ -140,7 +155,30 @@ void fnv_pad_reset(void) {
 void fnv_pad_button(uint16_t mask, int down) {
     pthread_mutex_lock(&lock);
     uint16_t next = down ? (uint16_t)(buttons | mask) : (uint16_t)(buttons & ~mask);
-    if (next != buttons) { buttons = next; packet++; }
+    if (down) unsampled_buttons|=(uint16_t)(mask&~buttons);
+    else unsampled_buttons&=(uint16_t)~mask;
+    // Explicit cancellation or a fresh press supersedes an old pending tap.
+    uint16_t cancelled=pending_taps&mask;
+    pending_taps&=(uint16_t)~mask;
+    if (next != buttons || cancelled) { buttons = next; packet++; }
+    pthread_mutex_unlock(&lock);
+}
+void fnv_pad_finish_button(uint16_t mask) {
+    pthread_mutex_lock(&lock);
+    uint16_t pulse=(uint16_t)(buttons&unsampled_buttons&mask);
+    if(pulse){
+        uint64_t expires=now_ns()+TAP_BUFFER_NS;
+        for(unsigned i=0;i<16;i++)if(pulse&(1u<<i))tap_expires[i]=expires;
+        pending_taps|=pulse;
+    }
+    unsampled_buttons&=(uint16_t)~mask;
+    uint16_t next=(uint16_t)(buttons&~mask);
+    if(next!=buttons){buttons=next;++packet;}
+    pthread_mutex_unlock(&lock);
+}
+void fnv_pad_cancel_taps(uint16_t mask) {
+    pthread_mutex_lock(&lock);
+    if(pending_taps&mask){pending_taps&=(uint16_t)~mask;++packet;}
     pthread_mutex_unlock(&lock);
 }
 
