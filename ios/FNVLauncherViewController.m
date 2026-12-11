@@ -155,6 +155,9 @@ typedef NS_ENUM(NSInteger, FNVSteamPanelPhase) {
 
 // Left menu column
 @property (nonatomic, strong) UIStackView *menuStack;
+@property (nonatomic, strong) UIScrollView *readyMenuScroll;
+@property (nonatomic, strong) UILabel *editionLabel;
+@property (nonatomic, strong) UIButton *supportButton;
 @property (nonatomic, strong, readwrite) UIButton *playButton;
 @property (nonatomic, strong, readwrite) UIButton *graphicsButton;
 @property (nonatomic, strong, readwrite) UIButton *modsButton;
@@ -361,6 +364,41 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [btn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     [btn.heightAnchor constraintGreaterThanOrEqualToConstant:(compactPhone ? 42 : 46)].active = YES;
     return btn;
+}
+
+// The ready screen is intentionally different from installation forms: a
+// classic right-aligned text menu over the landscape, not a row of cards.
+- (UIButton *)makeLauncherMenuButton:(NSString *)title primary:(BOOL)primary action:(SEL)action {
+    BOOL compact=[self isCompactPhone];
+    UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration];
+    cfg.title=title;
+    cfg.baseForegroundColor=[UIColor colorWithWhite:primary?1:0.90 alpha:1];
+    cfg.contentInsets=NSDirectionalEdgeInsetsMake(8,12,8,12);
+    cfg.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attrs){
+        NSMutableDictionary *d=[attrs mutableCopy];
+        UIFontDescriptor *descriptor=[[UIFont systemFontOfSize:primary?(compact?27:34):(compact?19:24)
+            weight:primary?UIFontWeightSemibold:UIFontWeightMedium].fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitCondensed];
+        d[NSFontAttributeName]=descriptor?[UIFont fontWithDescriptor:descriptor size:0]:
+            [UIFont systemFontOfSize:primary?26:20 weight:UIFontWeightMedium];
+        d[NSKernAttributeName]=@(primary?1.8:0.6);
+        return d;
+    };
+    UIButton *button=[UIButton buttonWithConfiguration:cfg primaryAction:nil];
+    button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentRight;
+    button.accessibilityLabel=title;
+    button.configurationUpdateHandler=^(UIButton *b){
+        UIButtonConfiguration *c=b.configuration;
+        c.baseForegroundColor=[UIColor colorWithWhite:b.highlighted?1:(primary?1:0.90) alpha:b.enabled?1:0.45];
+        UIBackgroundConfiguration *background=[UIBackgroundConfiguration clearConfiguration];
+        background.cornerRadius=4;
+        background.backgroundColor=[UIColor colorWithWhite:1 alpha:b.highlighted?0.17:primary?0.055:0];
+        background.strokeWidth=primary?1:0;
+        background.strokeColor=[UIColor colorWithWhite:0.9 alpha:0.42];
+        c.background=background;b.configuration=c;
+    };
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:primary?(compact?50:60):44].active=YES;
+    return button;
 }
 
 - (UIToolbar *)makeKeyboardAccessoryToolbar {
@@ -610,9 +648,9 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     self.scrimView = [[FNVLauncherGradientView alloc] initWithFrame:self.view.bounds];
     self.scrimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.scrimView.gradientLayer.colors = @[
-        (id)[UIColor colorWithRed:0.04 green:0.06 blue:0.09 alpha:0.86].CGColor,
-        (id)[UIColor colorWithRed:0.04 green:0.06 blue:0.09 alpha:0.42].CGColor,
-        (id)[UIColor colorWithRed:0.04 green:0.06 blue:0.09 alpha:0.66].CGColor,
+        (id)[UIColor colorWithRed:0.025 green:0.04 blue:0.055 alpha:0.32].CGColor,
+        (id)[UIColor colorWithRed:0.025 green:0.04 blue:0.055 alpha:0.08].CGColor,
+        (id)[UIColor colorWithRed:0.025 green:0.04 blue:0.055 alpha:0.84].CGColor,
     ];
     self.scrimView.gradientLayer.locations = @[@0.0, @0.52, @1.0];
     self.scrimView.gradientLayer.startPoint = CGPointMake(0.0, 0.5);
@@ -635,21 +673,23 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     UILabel *kicker = [UILabel new];
     kicker.text = @"NATIVE iOS EDITION";
     kicker.font = [UIFont systemFontOfSize:(compactPhone ? 11.5 : 13) weight:UIFontWeightSemibold];
-    kicker.textColor = [UIColor colorWithRed:0.85 green:0.67 blue:0.38 alpha:1.0];
+    kicker.textColor = [UIColor colorWithWhite:0.86 alpha:1.0];
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:kicker.text];
     [attr addAttribute:NSKernAttributeName value:@(3.2) range:NSMakeRange(0, kicker.text.length)];
     kicker.attributedText = attr;
 
     UILabel *titleLabel = [UILabel new];
     titleLabel.text = @"SKYRIM";
-    CGFloat titleFontSize = compactPhone ? 30 : 38;
+    CGFloat titleFontSize = compactPhone ? 36 : 52;
     UIFont *serif = [UIFont fontWithName:@"Georgia-Bold" size:titleFontSize];
     titleLabel.font = serif ?: [UIFont systemFontOfSize:titleFontSize weight:UIFontWeightBold];
     titleLabel.textColor = UIColor.whiteColor;
+    titleLabel.layer.shadowColor=UIColor.blackColor.CGColor;
+    titleLabel.layer.shadowOpacity=0.85;titleLabel.layer.shadowRadius=5;titleLabel.layer.shadowOffset=CGSizeMake(0,2);
     titleLabel.adjustsFontSizeToFitWidth = YES;
 
     UIView *divider = [UIView new];
-    divider.backgroundColor = [UIColor colorWithRed:0.83 green:0.64 blue:0.35 alpha:0.75];
+    divider.backgroundColor = [UIColor colorWithWhite:0.88 alpha:0.55];
     divider.translatesAutoresizingMaskIntoConstraints = NO;
     [divider.heightAnchor constraintEqualToConstant:1.5].active = YES;
 
@@ -661,22 +701,59 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [leftCol setCustomSpacing:(compactPhone ? 10 : 18) afterView:divider];
 
     // Ready state menu stack
-    self.playButton = [self makeGoldPrimaryButtonWithTitle:@"Play" symbol:@"play.fill" action:@selector(playTapped)];
-    self.graphicsButton = [self makeGlassButtonWithTitle:@"Graphics Settings" symbol:@"slider.horizontal.3" action:@selector(graphicsTapped)];
-    self.modsButton = [self makeGlassButtonWithTitle:@"Mods" symbol:@"puzzlepiece.extension" action:@selector(modsTapped)];
+    self.playButton = [self makeLauncherMenuButton:@"Play" primary:YES action:@selector(playTapped)];
+    self.graphicsButton = [self makeLauncherMenuButton:@"Settings" primary:NO action:@selector(graphicsTapped)];
+    self.modsButton = [self makeLauncherMenuButton:@"Mods" primary:NO action:@selector(modsTapped)];
+    self.supportButton = [self makeLauncherMenuButton:@"Support" primary:NO action:@selector(supportTapped)];
+    self.editionLabel=[UILabel new];
+    self.editionLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    self.editionLabel.textColor=[UIColor colorWithWhite:0.88 alpha:1];
+    self.editionLabel.numberOfLines=0;
+    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0.4.0.1";
+    self.editionLabel.text=[NSString stringWithFormat:@"Native iOS edition · %@\n%@",version,UIDevice.currentDevice.systemVersion.length?[NSString stringWithFormat:@"iOS %@",UIDevice.currentDevice.systemVersion]:@"Apple device"];
+    [leftCol addArrangedSubview:self.editionLabel];
 
     self.footerSummaryLabel = [UILabel new];
     self.footerSummaryLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
     self.footerSummaryLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
     self.footerSummaryLabel.numberOfLines = 0;
+    self.footerSummaryLabel.textAlignment=NSTextAlignmentRight;
 
     self.menuStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        self.playButton, self.graphicsButton, self.modsButton, self.footerSummaryLabel
+        self.playButton, self.graphicsButton, self.modsButton, self.supportButton, self.footerSummaryLabel
     ]];
     self.menuStack.axis = UILayoutConstraintAxisVertical;
-    self.menuStack.spacing = compactPhone ? 8 : 10;
-    [self.menuStack setCustomSpacing:(compactPhone ? 8 : 12) afterView:self.modsButton];
-    [leftCol addArrangedSubview:self.menuStack];
+    self.menuStack.spacing=compactPhone?2:6;
+    [self.menuStack setCustomSpacing:12 afterView:self.supportButton];
+    // Independent scroll container prevents a tall menu or large text from
+    // pushing the Play action outside the landscape safe area.
+    self.readyMenuScroll=[UIScrollView new];
+    self.readyMenuScroll.translatesAutoresizingMaskIntoConstraints=NO;
+    self.readyMenuScroll.showsVerticalScrollIndicator=YES;
+    self.readyMenuScroll.indicatorStyle=UIScrollViewIndicatorStyleWhite;
+    self.readyMenuScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    self.menuStack.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.readyMenuScroll addSubview:self.menuStack];
+    [self.view addSubview:self.readyMenuScroll];
+    NSLayoutConstraint *menuWidth=[self.readyMenuScroll.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:0.42];
+    menuWidth.priority=UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *menuHeight=[self.readyMenuScroll.heightAnchor constraintEqualToAnchor:self.readyMenuScroll.contentLayoutGuide.heightAnchor];
+    menuHeight.priority=UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *menuCenter=[self.readyMenuScroll.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
+    menuCenter.priority=UILayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.readyMenuScroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-(compactPhone?12:30)],
+        [self.readyMenuScroll.leadingAnchor constraintGreaterThanOrEqualToAnchor:leftCol.trailingAnchor constant:12],
+        [self.readyMenuScroll.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
+        [self.readyMenuScroll.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8],
+        [self.readyMenuScroll.widthAnchor constraintLessThanOrEqualToConstant:340],
+        menuWidth,menuHeight,menuCenter,
+        [self.menuStack.topAnchor constraintEqualToAnchor:self.readyMenuScroll.contentLayoutGuide.topAnchor],
+        [self.menuStack.bottomAnchor constraintEqualToAnchor:self.readyMenuScroll.contentLayoutGuide.bottomAnchor],
+        [self.menuStack.leadingAnchor constraintEqualToAnchor:self.readyMenuScroll.contentLayoutGuide.leadingAnchor],
+        [self.menuStack.trailingAnchor constraintEqualToAnchor:self.readyMenuScroll.contentLayoutGuide.trailingAnchor],
+        [self.menuStack.widthAnchor constraintEqualToAnchor:self.readyMenuScroll.frameLayoutGuide.widthAnchor],
+    ]];
 
     // Missing / mismatch guide & actions
     self.guideLabel = [UILabel new];
@@ -1017,6 +1094,15 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     BOOL showSteamCard = (self.gameState == FNVLauncherGameStateMissingGame || self.steamSetupActive);
 
     self.menuStack.hidden = !ready || optimizing;
+    self.readyMenuScroll.hidden = self.menuStack.hidden;
+    self.editionLabel.hidden = !ready || optimizing;
+    self.scrimView.gradientLayer.colors = (ready && !optimizing) ? @[
+        (id)[UIColor colorWithWhite:0.02 alpha:0.32].CGColor,
+        (id)[UIColor colorWithWhite:0.02 alpha:0.08].CGColor,
+        (id)[UIColor colorWithWhite:0.02 alpha:0.84].CGColor
+    ] : @[(id)[UIColor colorWithWhite:0.02 alpha:0.86].CGColor,
+        (id)[UIColor colorWithWhite:0.02 alpha:0.42].CGColor,
+        (id)[UIColor colorWithWhite:0.02 alpha:0.66].CGColor];
     self.astcCard.hidden = !optimizing;
     self.unpackCard.hidden = !unpacking;
     self.retryUnpackButton.hidden = !(unpacking && !self.unpackingInFlight);
@@ -1087,6 +1173,17 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 
 - (void)playTapped {
     if (self.playCallback) self.playCallback();
+}
+
+- (void)supportTapped {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Skyrim_iOS"
+        message:@"Independent iPhone and iPad port based on Arefaris/skyrim-ios. For installation instructions, source code and bug reports, visit the project repository." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Project on GitHub" style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){
+        NSURL *url=[NSURL URLWithString:@"https://github.com/roxas458/Skyrim_iOS"];
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)graphicsTapped {

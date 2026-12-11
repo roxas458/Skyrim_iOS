@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0.1 — Launcher Visual Foundation
+
+- Separate the ready-state launcher from the installation and Steam setup UI. Use a right-aligned native text menu with Play, Settings, Mods and Support, with minimum touch target sizes and press feedback.
+- Reuse the existing bundled landscape background. Reduce the middle scrim on the ready screen, keep stronger contrast behind the right-hand menu and during setup, and adopt silver typography.
+- Add a version/device information label and retain the existing graphics/cache/mod/cloud status summary.
+- Place the menu in its own safe-area-constrained scroll view; preserve original setup state transitions, callbacks, Steam authentication, optimization and mod organizer.
+- Add a project support alert and repository link, plus ready/missing-state and phone/tablet layout regression assertions. Enable the existing launcher test suite in CI.
+
+The background asset is unchanged. Dedicated file/save pages, localization, additional animations and physical-device visual validation are deferred. No game files or Steam behavior are changed.
+
+
 ## 0.3.4 — Native Mobile Interaction & Input Polish
 
 - Preserve a completed, unpolled digital button press for the next XInput snapshot (expires after 100 ms). Already-polled holds, triggers, sprint latches and cancelled touches retain immediate release behavior. A fresh press supersedes an earlier buffered tap on the same button.

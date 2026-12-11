@@ -647,6 +647,19 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
     [readyVC performSelector:NSSelectorFromString(@"playTapped")];
 #pragma clang diagnostic pop
     CHECK(played, "playTapped did not invoke playCallback");
+    UIScrollView *menu=[readyVC valueForKey:@"readyMenuScroll"];
+    UIButton *support=[readyVC valueForKey:@"supportButton"];
+    CHECK(menu && !menu.hidden && support && !support.hidden, "ready menu/support unavailable");
+    CHECK([[missingVC valueForKey:@"readyMenuScroll"] isHidden], "ready menu visible during installation");
+    for(NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(852,393)],[NSValue valueWithCGSize:CGSizeMake(1194,834)]]){
+        CGSize b=size.CGSizeValue;
+        readyVC.view.frame=(CGRect){CGPointZero,b};
+        [readyVC.view setNeedsLayout];[readyVC.view layoutIfNeeded];
+        CHECK(CGRectGetMidX(menu.frame)>b.width*0.5, "menu is not right aligned");
+        CHECK(CGRectContainsRect(readyVC.view.bounds,CGRectInset(menu.frame,0.5,0.5)), "menu outside viewport");
+        CHECK(readyVC.playButton.bounds.size.height>=44, "Play target too small");
+        CHECK(CGRectGetMinY(readyVC.playButton.frame)<CGRectGetMinY(readyVC.graphicsButton.frame), "Play not first");
+    }
 }
 
 #pragma mark - 7. Steam Cloud Selective Sync & Protobuf Changelist

@@ -55,6 +55,7 @@ jobs:
       - name: Contextual HUD policy regression
         run: cc -std=c11 -Wall -Wextra -Werror -Wno-missing-field-initializers -I ios tests/hud_policy_test.c -lm -o /tmp/skyrim-hud-test && /tmp/skyrim-hud-test
       - run: python3 tests/ios_layout_test.py
+      - run: python3 tests/ios_launcher_test.py
       - run: python3 tests/movie_draw_test.py
       - run: python3 tests/heap_diagnostics_test.py
       - run: python3 tools/build_ios.py probe
