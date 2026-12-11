@@ -31,6 +31,7 @@
 #include "bc_to_astc.h"
 #include "astc_cache.h"
 #include "sampler_key.h"
+#include "metal_resource_keys.h"
 
 static BOOL depth_renderable(MTLPixelFormat f);
 
@@ -67,12 +68,14 @@ static dispatch_semaphore_t inflight;
 #endif
 static id<MTLBuffer> ring[3];
 static uint32_t ring_idx, ring_off;
+static uint64_t ring_spill_bytes;
 // ---- encoder state cache: skip Metal calls that would set what is already set in this encoder ----
 static struct {
     __unsafe_unretained id pso, dss;
     int fixed_valid; uint32_t sref, cull, fill; float bias, slope; MTLViewport vp; MTLScissorRect sc; uint32_t bc;
     __unsafe_unretained id vbuf[32], fbuf[4]; NSUInteger voff[32], foff[4];
     int vb_valid[32], fb_valid[32];                 // set*Bytes slots: content below is current
+    NSUInteger vbyte_len[32], fbyte_len[4];
     uint8_t vbytes[32][256], fbytes[4][256];
     __unsafe_unretained id ftex[16], fsamp[32], vtex[4], vsamp[4];
 } ec;
@@ -86,12 +89,12 @@ static void ec_fbuf(id<MTLBuffer> b, NSUInteger off, int i) {
     [enc setFragmentBuffer:b offset:off atIndex:i]; ec.fbuf[i] = b; ec.foff[i] = off; ec.fb_valid[i] = 0;
 }
 static void ec_vbytes(const void *p, NSUInteger n, int i) {        // n <= 256
-    if (ec.vb_valid[i] && !memcmp(ec.vbytes[i], p, n)) return;
-    [enc setVertexBytes:p length:n atIndex:i]; memcpy(ec.vbytes[i], p, n); ec.vb_valid[i] = 1; ec.vbuf[i] = nil;
+    if (ec.vb_valid[i] && ec.vbyte_len[i] == n && !memcmp(ec.vbytes[i], p, n)) return;
+    [enc setVertexBytes:p length:n atIndex:i]; memcpy(ec.vbytes[i], p, n); ec.vb_valid[i] = 1; ec.vbyte_len[i] = n; ec.vbuf[i] = nil;
 }
 static void ec_fbytes(const void *p, NSUInteger n, int i) {        // i < 4, n <= 256
-    if (ec.fb_valid[i] && !memcmp(ec.fbytes[i], p, n)) return;
-    [enc setFragmentBytes:p length:n atIndex:i]; memcpy(ec.fbytes[i], p, n); ec.fb_valid[i] = 1; ec.fbuf[i] = nil;
+    if (ec.fb_valid[i] && ec.fbyte_len[i] == n && !memcmp(ec.fbytes[i], p, n)) return;
+    [enc setFragmentBytes:p length:n atIndex:i]; memcpy(ec.fbytes[i], p, n); ec.fb_valid[i] = 1; ec.fbyte_len[i] = n; ec.fbuf[i] = nil;
 }
 // host objects live in a plain array; the guest object stores index+1 in its *_HOST field
 // host objects: a plain table of +1-retained pointers; the guest object stores index+1 in its *_HOST
@@ -1241,12 +1244,27 @@ static void ensure_pass(D3DState *s) {
 }
 
 // ---- ring buffer --------------------------------------------------------------------------------------
-static uint32_t ring_put(const void *p, uint32_t n) {
-    uint32_t off = (ring_off + 255) & ~255u;
-    if (off + n > RING_SIZE) { fprintf(stderr, "[metal] ring overflow (%u bytes this frame)\n", off + n); off = 0; }
-    memcpy((uint8_t *)ring[ring_idx].contents + off, p, n);
-    ring_off = off + n;
-    return off;
+// Return the backing buffer and offset; never overwrite data referenced by an
+// earlier draw. Default Metal command buffers retain their bound resources.
+static id<MTLBuffer> ring_put(const void *p, uint32_t n, uint32_t *offset) {
+    uint32_t off;
+    if (skyrim_upload_offset(ring_off, n, RING_SIZE, &off)) {
+        if (n) memcpy((uint8_t *)ring[ring_idx].contents + off, p, n);
+        ring_off = off + n;
+        *offset = off;
+        return ring[ring_idx];
+    }
+    id<MTLBuffer> spill = [dev newBufferWithBytes:p length:n
+                                        options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+    if (!spill) {
+        fprintf(stderr, "[metal] failed to allocate upload spill (%u bytes)\n", n);
+        abort();
+    }
+    if (!ring_spill_bytes)
+        fprintf(stderr, "[metal] upload ring full; preserving earlier draws with a spill buffer\n");
+    ring_spill_bytes += n;
+    *offset = 0;
+    return spill;
 }
 
 // ---- draws ----------------------------------------------------------------------------------------------
@@ -1398,10 +1416,11 @@ static uint32_t *tok_copy(uint32_t addr, uint32_t ntok) {
     return p;
 }
 
-typedef struct { uint32_t key; __unsafe_unretained id<MTLDepthStencilState> st; } DssEnt;
+typedef struct { SkyrimDepthKey key; __unsafe_unretained id<MTLDepthStencilState> st; } DssEnt;
 static DssEnt dss_tab[4096];
 static NSMutableArray *dss_keep;
 static uint32_t last_vs_off, last_ps_off, last_vs_n, last_ps_n, last_ring_for_consts = 99;
+static id<MTLBuffer> last_vs_buffer, last_ps_buffer;
 
 // The original movie renderer uses SetFVF(XYZRHW | TEX1), null shaders and
 // 24-byte screen-space vertices (EC0280). These vertices bypass vertex processing:
@@ -1742,29 +1761,34 @@ static int setup_draw(D3DState *s) {
     if (ec.pso != pe->pso) { [enc setRenderPipelineState:pe->pso]; ec.pso = pe->pso; }
 
     // depth / stencil
-    uint32_t dkey = (s->rs[7] ? 1 : 0) | (s->rs[14] ? 2 : 0) | (s->rs[23] << 2) | (s->rs[52] ? 64 : 0) | (s->rs[56] << 7) | (s->rs[53] << 11) |
-                    (s->rs[54] << 15) | (s->rs[55] << 19) | ((s->rs[58] & 0xFF) << 23);
-    dkey ^= (s->rs[59] & 0xFF) * 2654435761u;
+    SkyrimDepthKey dkey = skyrim_depth_key(s->rs);
+    uint32_t dhash = skyrim_depth_hash(&dkey);
     id<MTLDepthStencilState> ds = nil;
+    DssEnt *empty = NULL;
     for (uint32_t p = 0; p < 4096; p++) {
-        DssEnt *e = &dss_tab[(dkey * 2654435761u + p) & 4095];
-        if (!e->st) {
-            MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
-            dd.depthCompareFunction = s->rs[7] ? cmpf(s->rs[23]) : MTLCompareFunctionAlways;
-            dd.depthWriteEnabled = s->rs[7] && s->rs[14];
-            if (s->rs[52]) {
-                MTLStencilDescriptor *sd = [MTLStencilDescriptor new];
-                sd.stencilCompareFunction = cmpf(s->rs[56]); sd.stencilFailureOperation = stencilop(s->rs[53]);
-                sd.depthFailureOperation = stencilop(s->rs[54]); sd.depthStencilPassOperation = stencilop(s->rs[55]);
-                sd.readMask = s->rs[58]; sd.writeMask = s->rs[59];
-                dd.frontFaceStencil = sd; dd.backFaceStencil = sd;
-            }
-            ds = [dev newDepthStencilStateWithDescriptor:dd];
-            [dss_keep addObject:ds];
-            e->key = dkey; e->st = ds;
-            break;
+        DssEnt *e = &dss_tab[(dhash + p) & 4095];
+        if (!e->st) { empty = e; break; }
+        if (!memcmp(&e->key, &dkey, sizeof dkey)) { ds = e->st; break; }
+    }
+    if (!ds) {
+        MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
+        dd.depthCompareFunction = dkey.depth_enabled ? cmpf(dkey.depth_func) : MTLCompareFunctionAlways;
+        dd.depthWriteEnabled = dkey.depth_write;
+        if (dkey.stencil_enabled) {
+            MTLStencilDescriptor *sd = [MTLStencilDescriptor new];
+            sd.stencilCompareFunction = cmpf(dkey.stencil_func);
+            sd.stencilFailureOperation = stencilop(dkey.stencil_fail);
+            sd.depthFailureOperation = stencilop(dkey.depth_fail);
+            sd.depthStencilPassOperation = stencilop(dkey.stencil_pass);
+            sd.readMask = dkey.read_mask; sd.writeMask = dkey.write_mask;
+            dd.frontFaceStencil = sd; dd.backFaceStencil = sd;
         }
-        if (e->key == dkey) { ds = e->st; break; }
+        ds = [dev newDepthStencilStateWithDescriptor:dd];
+        if (!ds) return 0;
+        if (empty) {
+            [dss_keep addObject:ds];
+            empty->key = dkey; empty->st = ds;
+        }
     }
     if (ec.dss != ds) { [enc setDepthStencilState:ds]; ec.dss = ds; }
     uint32_t cull = s->rs[22] == 2 ? MTLCullModeFront : s->rs[22] == 3 ? MTLCullModeBack : MTLCullModeNone;
@@ -1801,19 +1825,19 @@ static int setup_draw(D3DState *s) {
     if (vn > 256) vn = 256;
     if (pn > 224) pn = 224;
     if (s->vsc_dirty || last_ring_for_consts != ring_idx || vn > last_vs_n) {
-        last_vs_off = ring_put(s->vsc, (vn ? vn : 1) * 16); last_vs_n = vn; s->vsc_dirty = 0;
+        last_vs_buffer = ring_put(s->vsc, (vn ? vn : 1) * 16, &last_vs_off); last_vs_n = vn; s->vsc_dirty = 0;
     }
     if (s->psc_dirty || last_ring_for_consts != ring_idx || pn > last_ps_n) {
-        last_ps_off = ring_put(s->psc, (pn ? pn : 1) * 16); last_ps_n = pn; s->psc_dirty = 0;
+        last_ps_buffer = ring_put(s->psc, (pn ? pn : 1) * 16, &last_ps_off); last_ps_n = pn; s->psc_dirty = 0;
     }
     last_ring_for_consts = ring_idx;
-    ec_vbuf(ring[ring_idx], last_vs_off, 20);
+    ec_vbuf(last_vs_buffer, last_vs_off, 20);
     ec_vbytes(s->vsi, sizeof s->vsi, 21);
     ec_vbytes(s->vsb, sizeof s->vsb, 22);
     float vsys[4] = {s->viewport[2] ? 1.0f / (float)s->viewport[2] : 0, s->viewport[3] ? -1.0f / (float)s->viewport[3] : 0, 0, 0};
     if(screen)for(unsigned i=0;i<4;i++)vsys[i]=(float)s->viewport[i];
     ec_vbytes(vsys, sizeof vsys, 23);
-    ec_fbuf(ring[ring_idx], last_ps_off, 0);
+    ec_fbuf(last_ps_buffer, last_ps_off, 0);
     ec_fbytes(s->psi, sizeof s->psi, 1);
     ec_fbytes(s->psb, sizeof s->psb, 2);
     struct { uint32_t alpha_func; float alpha_ref; uint32_t fog_mode, fog_enable; float fog_color[4]; float fog_params[4]; uint32_t fog_table, p0, p1, p2; } psys;
@@ -1910,8 +1934,9 @@ static void bind_streams(D3DState *s, uint32_t streams, uint32_t first_vertex, u
         if (start + n > len) n = len - start;
         __unsafe_unretained id<MTLBuffer> sb = (start & 3) ? nil : static_buf(b);
         if (sb) { ec_vbuf(sb, start, st); continue; }
-        uint32_t off = ring_put(MEM + data + start, n);
-        ec_vbuf(ring[ring_idx], off, st);
+        uint32_t off;
+        id<MTLBuffer> upload = ring_put(MEM + data + start, n, &off);
+        ec_vbuf(upload, off, st);
     }
 }
 
@@ -1928,8 +1953,8 @@ static void d3d_backend_draw_impl(D3DState *s, uint32_t prim, uint32_t start, ui
         if (kind == 2) {   // fan -> list indices
             uint16_t *ix = malloc(sizeof(uint16_t) * n);
             for (uint32_t i = 0; i < count; i++) { ix[3 * i] = 0; ix[3 * i + 1] = (uint16_t)(i + 1); ix[3 * i + 2] = (uint16_t)(i + 2); }
-            uint32_t off = ring_put(ix, 2 * n); free(ix);
-            [enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt16 indexBuffer:ring[ring_idx] indexBufferOffset:off];
+            uint32_t off; id<MTLBuffer> upload = ring_put(ix, 2 * n, &off); free(ix);
+            [enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt16 indexBuffer:upload indexBufferOffset:off];
         } else [enc drawPrimitives:pt vertexStart:0 vertexCount:n];
     } else {
         uint32_t ib = s->indices;
@@ -1941,9 +1966,10 @@ static void d3d_backend_draw_impl(D3DState *s, uint32_t prim, uint32_t start, ui
         // vertices the indices can touch: [base+min, base+min+num_vertices)
         bind_streams(s, (uint32_t)r & 0xFFFF, (uint32_t)(base_vertex + (int32_t)min_index), num_vertices, inst_count);
         if (kind == 2) return;   // indexed fans: not used by FNV
-        __unsafe_unretained id<MTLBuffer> ibuf = ((start * isz) & 3) ? nil : static_buf(ib);
-        uint32_t ioff = ibuf ? start * isz : ring_put(MEM + idata + start * isz, n * isz);
-        [enc drawIndexedPrimitives:pt indexCount:n indexType:i32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:ibuf ? ibuf : ring[ring_idx]
+        id<MTLBuffer> ibuf = ((start * isz) & 3) ? nil : static_buf(ib);
+        uint32_t ioff = start * isz;
+        if (!ibuf) ibuf = ring_put(MEM + idata + start * isz, n * isz, &ioff);
+        [enc drawIndexedPrimitives:pt indexCount:n indexType:i32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:ibuf
                  indexBufferOffset:ioff instanceCount:inst_count baseVertex:-(NSInteger)min_index baseInstance:0];
     }
     draws_done++; draws_encoded++;
@@ -1961,16 +1987,18 @@ static void d3d_backend_draw_up_impl(D3DState *s, uint32_t prim, uint32_t count,
     int kind = prim_info(prim, count, &pt, &n);
     if (!kind) return;
     uint32_t nv = idata ? min_index + num_vertices : n;
-    uint32_t off = ring_put(MEM + vdata, nv * vstride);
-    ec_vbuf(ring[ring_idx], off, 0);
+    uint32_t off;
+    id<MTLBuffer> vertices = ring_put(MEM + vdata, nv * vstride, &off);
+    ec_vbuf(vertices, off, 0);
     if (idata) {
-        uint32_t isz = ifmt == 102 ? 4 : 2, ioff = ring_put(MEM + idata, n * isz);
-        [enc drawIndexedPrimitives:pt indexCount:n indexType:isz == 4 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:ring[ring_idx] indexBufferOffset:ioff];
+        uint32_t isz = ifmt == 102 ? 4 : 2, ioff;
+        id<MTLBuffer> indices = ring_put(MEM + idata, n * isz, &ioff);
+        [enc drawIndexedPrimitives:pt indexCount:n indexType:isz == 4 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:indices indexBufferOffset:ioff];
     } else if (kind == 2) {
         uint16_t *ix = malloc(sizeof(uint16_t) * n);
         for (uint32_t i = 0; i < count; i++) { ix[3 * i] = 0; ix[3 * i + 1] = (uint16_t)(i + 1); ix[3 * i + 2] = (uint16_t)(i + 2); }
-        uint32_t ioff = ring_put(ix, 2 * n); free(ix);
-        [enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt16 indexBuffer:ring[ring_idx] indexBufferOffset:ioff];
+        uint32_t ioff; id<MTLBuffer> indices = ring_put(ix, 2 * n, &ioff); free(ix);
+        [enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt16 indexBuffer:indices indexBufferOffset:ioff];
     } else [enc drawPrimitives:pt vertexStart:0 vertexCount:n];
     draws_done++; draws_encoded++;
 }
@@ -2003,6 +2031,7 @@ static id<MTLRenderPipelineState> blit_pipeline(MTLPixelFormat pf) {
     (void)blit_pso;
     return p;
 }
+static id<MTLSamplerState> blit_samplers[2];
 static void blit(id<MTLTexture> src, id<MTLTexture> dst, NSUInteger dlevel, NSUInteger dslice, int linear) {
     if (!src || !dst) return;
     end_pass(); ensure_cmd();
@@ -2029,9 +2058,13 @@ static void blit(id<MTLTexture> src, id<MTLTexture> dst, NSUInteger dlevel, NSUI
     float r[4] = {0, 0, 1, 1};
     [e setVertexBytes:r length:16 atIndex:0];
     [e setFragmentTexture:src atIndex:0];
-    MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
-    sd.minFilter = sd.magFilter = linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-    [e setFragmentSamplerState:[dev newSamplerStateWithDescriptor:sd] atIndex:0];
+    unsigned filter = !!linear;
+    if (!blit_samplers[filter]) {
+        MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
+        sd.minFilter = sd.magFilter = linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+        blit_samplers[filter] = [dev newSamplerStateWithDescriptor:sd];
+    }
+    [e setFragmentSamplerState:blit_samplers[filter] atIndex:0];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [e endEncoding];
 }
@@ -2867,14 +2900,15 @@ static void d3d_backend_present_impl(D3DState *s) {
         uint64_t present_end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         frame_perf.present_ns += present_end - present_start;
         frame_perf.presents++;
-        if (ring_off > frame_perf.upload_peak) frame_perf.upload_peak = ring_off;
+        uint64_t total_upload = (uint64_t)ring_off + ring_spill_bytes;
+        if (total_upload > frame_perf.upload_peak) frame_perf.upload_peak = total_upload;
         last_frame.number = s->frames + 1;
         present_count = s->frames + 1;
         last_frame.present = present_end - present_start;
         last_frame.drawable = frame_perf.drawable_ns - frame_drawable0;
         last_frame.inflight = frame_perf.inflight_ns - frame_inflight0;
         host_import_tick();
-        last_frame.upload = ring_off;
+        last_frame.upload = total_upload;
         // Draws accumulate before Present is entered, so this frame's count is the difference
         // from where the previous frame left off, not from the top of this function.
         { static uint64_t prev; last_frame.draws = s->draws - prev; prev = s->draws; }
@@ -2882,7 +2916,8 @@ static void d3d_backend_present_impl(D3DState *s) {
         last_frame.calls = rt_ct_pos;
         last_frame.thread = present_thread;
 #endif
-        ring_idx = (ring_idx + 1) % 3; ring_off = 0;
+        ring_idx = (ring_idx + 1) % 3; ring_off = 0; ring_spill_bytes = 0;
+        last_vs_buffer = nil; last_ps_buffer = nil; last_ring_for_consts = 99;
         // stats
         static uint64_t t0, f0, d0;
         uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);

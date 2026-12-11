@@ -170,6 +170,19 @@ int main(void){@autoreleasepool{
     check("historical backend drops both fixed-function tile draws",ff_skipped==skipped_before+2&&draws_done==0);
     return failures?1:0;
 #else
+    uint32_t saved_off=ring_off;
+    uint64_t saved_spill=ring_spill_bytes;
+    uint8_t before[128], after[256];
+    memset(before,0x3c,sizeof before); memset(after,0xa7,sizeof after);
+    ring_off=RING_SIZE-256; ring_spill_bytes=0;
+    uint32_t off1=0,off2=0;
+    id<MTLBuffer> firstUpload=ring_put(before,sizeof before,&off1);
+    id<MTLBuffer> spill=ring_put(after,sizeof after,&off2);
+    check("overflow uses separate Metal storage and preserves earlier bytes",
+        firstUpload==ring[ring_idx] && spill!=firstUpload && off1==RING_SIZE-256 && off2==0 &&
+        !memcmp((uint8_t *)firstUpload.contents+off1,before,sizeof before) &&
+        !memcmp(spill.contents,after,sizeof after) && ring_spill_bytes==sizeof after);
+    ring_off=saved_off;ring_spill_bytes=saved_spill;
     check_frame(first,0);
     check("both original movie tile draws reach Metal",draws_done==2&&ff_skipped==skipped_before);
     update_texture(left,1);NSData *second=draw_frame(left,right);check_frame(second,1);

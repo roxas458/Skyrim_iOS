@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2 — Advanced GPU & Metal Rendering Optimization
+
+- Prevented frame upload ring wraparound from overwriting data already referenced by GPU commands. Overflow uses separate Metal buffers with command-buffer lifetime; the original ring capacity remains unchanged.
+- Track overflow uploads in frame diagnostics and keep the backing buffers with cached vertex/pixel constants.
+- Replaced lossy depth/stencil cache keys with full effective-state equality, preserving masks and creating uncached states if the table is full.
+- Reuse two blit sampler objects and include byte lengths in encoder state-cache comparisons.
+- Added portable resource-key/alignment regressions and a real Metal overflow/pixel fixture (may skip when the runner has no GPU).
+
+No change to default render resolution, shader precision, AA, texture quality or game logic. Device GPU benchmarks remain pending.
+
+
 ## 0.2.1 — Advanced CPU & Multithreading Optimization
 
 - Added a thread-local cache for process-lifetime guest critical-section mutex mappings. Cache misses use the same canonical locked table; recursive mutex semantics are unchanged.
