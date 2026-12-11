@@ -25,7 +25,7 @@ SETS = ('play', 'menu')
 FIELDS = ('x', 'y', 'size', 'hide')
 # The order controls appear in kFNVControls, so a pasted block reads like the table does.
 ORDER = ['stick', 'primary', 'lhand', 'weapon', 'jump', 'sneak', 'pov', 'shout', 'sprint',
-         'tabl', 'tabr', 'xbutton', 'journal', 'stats']
+         'tabl', 'tabr', 'xbutton', 'journal', 'stats', 'interact', 'favorites']
 
 
 def run(cmd):

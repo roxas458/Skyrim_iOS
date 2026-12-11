@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — Native Mobile Controls
+
+- Refined native UIKit HUD with translucent circular controls, SF Symbols and readable labels. Scale the joystick thumb with the configured radius.
+- Rearranged the default iPhone gameplay profile around the left movement stick, free camera area, compact top menu shortcuts and right-side contextual actions. Preserve existing player overrides and upstream menu/tablet profiles.
+- Add a dedicated Activate action when the primary action is the right-hand trigger, a Favorites shortcut using the native d-pad binding, and sprint with the weapon sheathed.
+- Lock each button to its first touch and release the primary binding captured at press time. Give free camera touches priority over action-button camera drags and send neutral input on release.
+- Extend the existing shared layout editor/export table and add ownership regressions to the native UIKit test suite.
+
+Existing settings, controller bindings, save formats and game logic remain intact. This is a first HUD revision, not a finished mobile gameplay validation. Direct inventory/map/magic shortcuts remain accessible through the original Tween menu; dedicated shortcuts, new camera gesture modes and haptics are deferred until device testing.
+
+
 ## 0.2.5 — Advanced Engine Runtime Optimization
 
 - Publish the immutable guest-function dispatch table with acquire/release semantics and initialize it once across threads. If allocation fails, use the existing sorted lookup instead of crashing or retrying allocation every call.

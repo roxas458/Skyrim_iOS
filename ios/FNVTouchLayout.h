@@ -114,7 +114,7 @@ static const FNVControl kFNVControls[] = {
 
     // --- combat only --------------------------------------------------------------------------
     { "shout",   "Shout",    FNVControlButton, 0x0200,       36, 452,  80, 0, FNVModeDrawn },
-    { "sprint",  "Sprint",   FNVControlButton, 0x0100,       30, 560,  80, 0, FNVModeDrawn, 0, 0, 1 },
+    { "sprint",  "Sprint",   FNVControlButton, 0x0100,       30, 560,  80, 0, FNVModePlay, 0, 0, 1 },
 
     // --- menu only ----------------------------------------------------------------------------
     // L, R and X, in every menu. L and R used to be keyed to the journal alone -- the one menu
@@ -185,5 +185,8 @@ static const FNVControl kFNVControls[] = {
     // quit confirmation -- so it has to be there in the frontend too, reading "Back".
     { "journal", "Journal",  FNVControlButton, 0x0010,       30, 180, 650, 0, FNVModeInGame },
     { "stats",   "Menu",     FNVControlButton, 0x2000,       30, 268, 650, 0, FNVModeAlways | FNVModeDialogue },
+    // Separate Activate while the primary action is a right-hand trigger.
+    { "interact", "Use",     FNVControlButton, 0x1000,       30,  80, 220, 0, FNVModeDrawn },
+    { "favorites", "Fav",    FNVControlButton, 0x0001,       25, 440, 650, 0, FNVModePlay },
 };
 #define kFNVControlCount (sizeof(kFNVControls) / sizeof(kFNVControls[0]))

@@ -35,7 +35,8 @@ int fnv_pad_connected(void) { return g_pad; }
 // onTick -- the only caller, and not run here -- treats as "change nothing".
 static int g_padCalls; static uint16_t g_padMask; static int g_padDown;
 void fnv_pad_button(uint16_t mask, int down) { g_padMask = mask; g_padDown = down; g_padCalls++; }
-void fnv_pad_trigger(int right, int down) { (void)right; (void)down; g_padCalls++; }
+static int g_triggerRight, g_triggerDown;
+void fnv_pad_trigger(int right, int down) { g_triggerRight=right; g_triggerDown=down; g_padCalls++; }
 void fnv_pad_reset(void) {}
 static int g_menuDepth = -1, g_worldLoaded = -1, g_journalOpen = -1, g_loadScreen = -1;
 void input_key(int dik, int down) { (void)dik; (void)down; }
@@ -1078,6 +1079,25 @@ static void TestNoGestures(void) {
     CHECK(gBecameFirstResponder == 0, "a three-finger landing asked for the keyboard");
     CHECK(Peek(v, @"_moveTouch") == u1 && Peek(v, @"_lookTouch") != nil, "a three-finger landing was swallowed");
     [v touchesEnded:all withEvent:ev];
+    // Multiple fingers on one button must not release the first owner's action.
+    g_padCalls=0;
+    FakeTouch *owner=Down(v,pp.center.x,pp.center.y);
+    FakeTouch *duplicate=Down(v,pp.center.x,pp.center.y);
+    CHECK(g_padCalls==1 && g_padDown==1, "duplicate press changed binding");
+    Up(v,duplicate);
+    CHECK(g_padCalls==1 && g_padDown==1, "duplicate release cancelled owner's action");
+    Up(v,owner);
+    CHECK(g_padCalls==2 && !g_padDown, "owner release did not release action");
+    [v setValue:@YES forKey:@"_weaponDrawn"];
+    [v setNeedsLayout];[v layoutIfNeeded];
+    FakeTouch *attack=Down(v,pp.center.x,pp.center.y);
+    CHECK(g_triggerRight && g_triggerDown, "drawn primary did not use right trigger");
+    [v setValue:@NO forKey:@"_weaponDrawn"];
+    Up(v,attack);
+    CHECK(g_triggerRight && !g_triggerDown, "weapon state change released wrong binding");
+    CHECK((Find("sprint")->modes & FNVModePlay)==FNVModePlay, "sprint unavailable during exploration");
+    CHECK(Find("interact")->mask==0x1000 && Find("interact")->modes==FNVModeDrawn, "separate interaction mapping");
+    CHECK(Find("favorites")->mask==0x0001, "favorites mapping");
     [st resetAll];
 }
 

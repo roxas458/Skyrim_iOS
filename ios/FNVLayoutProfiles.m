@@ -39,21 +39,29 @@ static NSArray<NSDictionary *> *AllProfiles(void) {
                     @"journal": @{ @"menu": @{ @"x": @0.9271, @"y": @0.224  } },
                     @"stats":   @{ @"menu": @{ @"x": @0.9208, @"y": @0.7044 } },
                } },
-            // Default iPhone layout, captured from an iPhone15,4 and matched by prefix for
-            // all iPhones that do not have a more specific model override above.
+            // Native Mobile layout for iPhones, designed for landscape safe areas.
+            // Menu positions retain the upstream profile; explicit player overrides win.
             @{ @"models": @[],
                @"modelPrefixes": @[@"iPhone"],
                @"name": @"iPhone",
                @"layout": @{
                     @"stick":     @{ @"play": @{ @"x": @0.1222, @"y": @0.7364 }, @"menu": @{ @"x": @0.1067, @"y": @0.7364 } },
                     @"stickZone": @{ @"menu": @{ @"x": @0.2,    @"y": @0.5051 } },
-                    @"primary":   @{ @"menu": @{ @"x": @0.757,  @"y": @0.8606 } },
-                    @"pov":       @{ @"play": @{ @"x": @0.7281, @"y": @0.2304 } },
+                    @"primary":   @{ @"play": @{ @"x": @0.91, @"y": @0.77 }, @"menu": @{ @"x": @0.757, @"y": @0.8606 } },
+                    @"lhand":     @{ @"play": @{ @"x": @0.76, @"y": @0.82 } },
+                    @"jump":      @{ @"play": @{ @"x": @0.32, @"y": @0.80 } },
+                    @"sneak":     @{ @"play": @{ @"x": @0.29, @"y": @0.53 } },
+                    @"sprint":    @{ @"play": @{ @"x": @0.17, @"y": @0.36 } },
+                    @"weapon":    @{ @"play": @{ @"x": @0.91, @"y": @0.33 } },
+                    @"shout":     @{ @"play": @{ @"x": @0.77, @"y": @0.43 } },
+                    @"interact":  @{ @"play": @{ @"x": @0.91, @"y": @0.54 } },
+                    @"favorites": @{ @"play": @{ @"x": @0.66, @"y": @0.11 } },
+                    @"pov":       @{ @"play": @{ @"x": @0.76, @"y": @0.11 } },
                     @"tabl":      @{ @"menu": @{ @"x": @0.0508, @"y": @0.3094 } },
                     @"tabr":      @{ @"menu": @{ @"x": @0.9359, @"y": @0.3076 } },
                     @"xbutton":   @{ @"menu": @{ @"x": @0.7033, @"y": @0.6474 } },
-                    @"journal":   @{ @"play": @{ @"x": @0.8524, @"y": @0.2297 }, @"menu": @{ @"x": @0.8383, @"y": @0.2216 } },
-                    @"stats":     @{ @"play": @{ @"x": @0.7914, @"y": @0.2297 }, @"menu": @{ @"x": @0.7832, @"y": @0.555  } },
+                    @"journal":   @{ @"play": @{ @"x": @0.88, @"y": @0.11 }, @"menu": @{ @"x": @0.8383, @"y": @0.2216 } },
+                    @"stats":     @{ @"play": @{ @"x": @0.08, @"y": @0.11 }, @"menu": @{ @"x": @0.7832, @"y": @0.555  } },
                } },
         ];
     });

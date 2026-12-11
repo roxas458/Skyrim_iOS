@@ -15,6 +15,7 @@
 @interface FNVControlView : UIView
 @property (nonatomic) NSInteger index;
 @property (nonatomic, strong) UILabel *caption;
+@property (nonatomic, strong) UIImageView *glyph;
 @property (nonatomic, strong) NSArray<UILabel *> *arrows;   // d-pad only: up, down, left, right
 @end
 @implementation FNVControlView @end
@@ -25,6 +26,8 @@
 @implementation FNVGameplayTouchView {
     UITouch *_moveTouch;
     UITouch *_lookTouch;
+    UITouch *_dragTouch;
+    BOOL _primaryUsesTrigger;
     NSMapTable *_pressed;            // UITouch -> boxed control index
     CGPoint _moveOrigin, _lookOrigin;
     CGRect _moveZone;                // where a touch takes hold of the stick, from the layout resolver
@@ -49,6 +52,24 @@
 static const CGFloat kLookRadius = 70.0;
 static const CGFloat kLookDeadZone = 7.0;
 
+// SF Symbols are rendered locally by UIKit; no game art or external assets.
+static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
+    if (c->kind == FNVControlPrimary) return mode ? @"checkmark" : drawn ? @"flame" : @"hand.tap";
+    if (!strcmp(c->id,"lhand")) return @"shield";
+    if (!strcmp(c->id,"interact")) return @"hand.tap";
+    if (!strcmp(c->id,"weapon")) return drawn ? @"arrow.down.to.line" : @"arrow.up.to.line";
+    if (!strcmp(c->id,"jump")) return @"arrow.up";
+    if (!strcmp(c->id,"sneak")) return @"arrow.down";
+    if (!strcmp(c->id,"sprint")) return @"forward.fill";
+    if (!strcmp(c->id,"shout")) return @"waveform";
+    if (!strcmp(c->id,"pov")) return @"eye";
+    if (!strcmp(c->id,"favorites")) return @"star";
+    if (!strcmp(c->id,"journal")) return @"book";
+    if (!strcmp(c->id,"stats")) return mode ? @"chevron.backward" : @"line.3.horizontal";
+    return nil; // retain explicit labels for menu tabs and character creation
+}
+
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return self;
@@ -71,9 +92,9 @@ static const CGFloat kLookDeadZone = 7.0;
         FNVControlView *v = [FNVControlView new];
         v.index = (NSInteger)i;
         v.userInteractionEnabled = NO;
-        v.layer.borderWidth = 1.5;
+        v.layer.borderWidth = 1.0;
         v.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.42].CGColor;
-        v.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.26];
+        v.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.20];
         if (c->kind == FNVControlDPad) {
             NSMutableArray *arrows = [NSMutableArray array];
             for (NSString *glyph in @[@"\u25B2", @"\u25BC", @"\u25C0", @"\u25B6"]) {
@@ -95,6 +116,10 @@ static const CGFloat kLookDeadZone = 7.0;
         l.minimumScaleFactor = 0.6;
         [v addSubview:l];
         v.caption = l;
+        v.glyph = [[UIImageView alloc] initWithFrame:CGRectZero];
+        v.glyph.contentMode = UIViewContentModeScaleAspectFit;
+        v.glyph.tintColor = [UIColor.whiteColor colorWithAlphaComponent:0.94];
+        [v addSubview:v.glyph];
         [self addSubview:v];
         [_controls addObject:v];
     }
@@ -108,6 +133,8 @@ static const CGFloat kLookDeadZone = 7.0;
         v.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.12];
         [self addSubview:v];
     }
+
+    _stickThumb.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.19];
 
     // One tick per displayed frame: resends the camera deflection while a finger is held
     // (a still finger produces no touch events) and raises the keyboard when a text field opens.
@@ -182,8 +209,18 @@ static const CGFloat kLookDeadZone = 7.0;
             }
             continue;
         }
-        v.caption.frame = CGRectInset(v.bounds, 5, rad - 11);
-        v.caption.font = [UIFont systemFontOfSize:MAX(9.0, rad * 0.30) weight:UIFontWeightSemibold];
+        NSString *symbol = HUDSymbol(c, _weaponDrawn, _gameMode);
+        UIImage *image = symbol ? [UIImage systemImageNamed:symbol] : nil;
+        v.glyph.image = image;
+        v.glyph.hidden = !image;
+        if (image) {
+            CGFloat d = rad * 0.80;
+            v.glyph.frame = CGRectMake(rad - d/2, rad * 0.25, d, d);
+            v.caption.frame = CGRectMake(3, rad * 1.14, MAX(1, rad * 2 - 6), rad * 0.55);
+        } else {
+            v.caption.frame = CGRectInset(v.bounds, 4, MAX(0, rad - 11));
+        }
+        v.caption.font = [UIFont systemFontOfSize:MAX(8.0, rad * 0.28) weight:UIFontWeightSemibold];
     }
 
     // The stick is an entry in the control table like the buttons, so where its ring rests, how
@@ -201,9 +238,10 @@ static const CGFloat kLookDeadZone = 7.0;
     _stickRing.bounds = CGRectMake(0, 0, _moveRadius * 2, _moveRadius * 2);
     _stickRing.center = _moveOrigin;
     _stickRing.layer.cornerRadius = _moveRadius;
-    _stickThumb.bounds = CGRectMake(0, 0, 46, 46);
+    CGFloat thumbRadius = _moveRadius * 0.38;
+    _stickThumb.bounds = CGRectMake(0, 0, thumbRadius * 2, thumbRadius * 2);
     if (!_moveTouch) _stickThumb.center = _moveOrigin;
-    _stickThumb.layer.cornerRadius = 23;
+    _stickThumb.layer.cornerRadius = thumbRadius;
     _stickRing.alpha = _stickThumb.alpha = self.controlOpacity;
 }
 
@@ -264,8 +302,12 @@ static const CGFloat kLookDeadZone = 7.0;
     case FNVControlPrimary:
         // One button for both, chosen by whether the weapon is out. The overlay owns that
         // state because the player toggles it here, with Weapon, so no game memory is read.
-        if (_weaponDrawn && !_gameMode) fnv_pad_trigger(1, down);
-        else fnv_pad_button(0x1000, down);   // Activate in play, Accept in a menu
+        // Release the same binding that was pressed, even if the game
+        // changes weapon/menu state while the finger is held.
+        if (down) _primaryUsesTrigger = _weaponDrawn && !_gameMode;
+        if (_primaryUsesTrigger) fnv_pad_trigger(1, down);
+        else fnv_pad_button(0x1000, down);
+        if (!down) _primaryUsesTrigger = NO;   // Activate in play, Accept in a menu
         break;
     case FNVControlDPad:
         if (!down) [self dpadTo:CGPointZero in:nil];
@@ -291,6 +333,11 @@ static const CGFloat kLookDeadZone = 7.0;
         CGPoint p = [touch locationInView:self];
         NSInteger i = [self controlAt:p];
         if (i >= 0) {
+            // One owner per control: another finger cannot release a held action.
+            BOOL owned = NO;
+            for (NSNumber *held in _pressed.objectEnumerator)
+                if (held.integerValue == i) { owned = YES; break; }
+            if (owned) continue;
             [_pressed setObject:@(i) forKey:touch];
             if (kFNVControls[i].kind == FNVControlDPad) [self dpadTo:p in:_controls[(NSUInteger)i]];
             else [self setControl:i down:YES];
@@ -302,7 +349,7 @@ static const CGFloat kLookDeadZone = 7.0;
                 _stickRing.center = p; _stickThumb.center = p;
             }
         } else if (!_lookTouch) {                          // open area: camera
-            _lookTouch = touch; _lookOrigin = p; _lookDeflect = CGVectorMake(0, 0);
+            _lookTouch = touch; _dragTouch = nil; _lookOrigin = p; _lookDeflect = CGVectorMake(0, 0);
         }
     }
 }
@@ -316,7 +363,11 @@ static const CGFloat kLookDeadZone = 7.0;
             // strike and turn at the same time instead of choosing between them.
             FNVControlView *hv = _controls[(NSUInteger)held.integerValue];
             if (kFNVControls[held.integerValue].kind == FNVControlDPad) [self dpadTo:p in:hv];
-            else if (kFNVControls[held.integerValue].camera_drag) [self deflectFrom:hv.center to:p];
+            else if (kFNVControls[held.integerValue].camera_drag && !_lookTouch &&
+                     (!_dragTouch || _dragTouch == touch)) {
+                _dragTouch = touch;
+                [self deflectFrom:hv.center to:p];
+            }
             continue;
         }
         if (touch == _moveTouch) {
@@ -345,7 +396,10 @@ static const CGFloat kLookDeadZone = 7.0;
         if (held) {
             [self setControl:held.integerValue down:NO];
             [_pressed removeObjectForKey:touch];
-            if (kFNVControls[held.integerValue].camera_drag) _lookDeflect = CGVectorMake(0, 0);
+            if (_dragTouch == touch) {
+                _dragTouch = nil; _lookDeflect = CGVectorMake(0, 0);
+                if (self.lookChanged) self.lookChanged((float)_keyLook.dx, (float)_keyLook.dy);
+            }
             continue;
         }
         if (touch == _moveTouch) {
@@ -354,6 +408,7 @@ static const CGFloat kLookDeadZone = 7.0;
             [self setNeedsLayout];
         } else if (touch == _lookTouch) {
             _lookTouch = nil; _lookDeflect = CGVectorMake(0, 0);
+            if (self.lookChanged) self.lookChanged((float)_keyLook.dx, (float)_keyLook.dy);
         }
     }
 }
@@ -373,7 +428,7 @@ static const CGFloat kLookDeadZone = 7.0;
     }
     for (FNVControlView *v in _controls) [self setControl:v.index down:NO];
     [_pressed removeAllObjects];
-    _moveTouch = nil; _lookTouch = nil; _lookDeflect = CGVectorMake(0, 0);
+    _moveTouch = nil; _lookTouch = nil; _dragTouch = nil; _primaryUsesTrigger = NO; _lookDeflect = CGVectorMake(0, 0);
     if (self.movementChanged) self.movementChanged(0, 0);
     if (self.lookChanged) self.lookChanged((float)_keyLook.dx, (float)_keyLook.dy);
     fnv_pad_reset();
