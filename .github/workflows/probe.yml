@@ -37,6 +37,14 @@ jobs:
         run: cc -std=c11 -Wall -Wextra -Werror -I upstream/recomp/host tests/metal_memory_policy_test.c -o /tmp/skyrim-memory-test && /tmp/skyrim-memory-test
       - name: Frame pacing and thermal policy regression
         run: cc -std=c11 -Wall -Wextra -Werror -I upstream/recomp/host tests/frame_pacing_policy_test.c -o /tmp/skyrim-pacing-test && /tmp/skyrim-pacing-test
+      - name: Engine runtime regressions
+        run: |
+          set -eu
+          xcrun clang -O2 -pthread -I upstream/recomp tests/runtime_dispatch_test.c upstream/recomp/rt_dispatch.c -o /tmp/skyrim-dispatch-test
+          /tmp/skyrim-dispatch-test
+          xcrun clang -O2 -pthread -DSKYRIM_RUNTIME_REGRESSIONS -I upstream/recomp/host -I upstream/recomp tests/sync_shims_test.c upstream/recomp/host/shims_sync.c -o /tmp/skyrim-sync-test
+          /tmp/skyrim-sync-test
+      - run: python3 tests/file_shims_case_test.py
       - run: python3 tests/movie_draw_test.py
       - run: python3 tests/heap_diagnostics_test.py
       - run: python3 tools/build_ios.py probe

@@ -150,7 +150,7 @@ static int trace_files(void) { static int t = -1; if (t < 0) t = getenv("FNV_TRA
 typedef struct {
     int fd;
     time_t virtual_mtime;
-    char host_path[1024];
+    char *host_path;         // only savegame handles need a retained path
     uint8_t ess_mode;       // 0=none, 1=read .ess, 2=write .ess
     uint8_t ess_load_fired;
     uint64_t ess_size;
@@ -161,12 +161,12 @@ typedef struct {
 void file_close_obj(void *obj) {
     FileObj *f = obj;
     if (!f) return;
-    int save_notify = (f->ess_mode == 2 && f->ess_written > 0 && f->host_path[0]);
-    char saved_path[1024];
-    if (save_notify) snprintf(saved_path, sizeof saved_path, "%s", f->host_path);
+    char *saved_path = f->host_path;
+    int save_notify = (f->ess_mode == 2 && f->ess_written > 0 && saved_path && saved_path[0]);
     if (f->fd >= 0) close(f->fd);
     free(f);
     if (save_notify && skse_cosave_notify_save) skse_cosave_notify_save(saved_path);
+    free(saved_path);
 }
 
 static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
@@ -195,7 +195,8 @@ static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
     f->fd = fd;
     f->virtual_mtime = vmtime;
     if (ends_with_ess(path)) {
-        snprintf(f->host_path, sizeof f->host_path, "%s", path);
+        f->host_path = strdup(path);
+        if (!f->host_path) { close(fd); free(f); SETERR(8); return 0xFFFFFFFFu; }
         if ((fl & O_ACCMODE) != O_RDONLY) {
             f->ess_mode = 2;
         } else {
@@ -207,7 +208,7 @@ static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
         }
     }
     uint32_t h = handle_new(H_FILE, f);
-    if (!h) { close(fd); free(f); SETERR(4); return 0xFFFFFFFFu; }
+    if (!h) { close(fd); free(f->host_path); free(f); SETERR(4); return 0xFFFFFFFFu; }
     return h;
 }
 SHIM(CreateFileA) { RET(c, open_file(GSTR(ARG(c, 0)), ARG(c, 1), ARG(c, 4)), 7); }
@@ -227,7 +228,7 @@ SHIM(ReadFile) {
     ssize_t r = -1;
     if (f) {
         uint64_t t0 = host_io_in(n);
-        r = read(f->fd, MEM + buf, n);
+        do { r = read(f->fd, MEM + buf, n); } while (r < 0 && errno == EINTR);
         host_io_out(n, t0);
         if (r > 0 && f->ess_mode == 1 && !f->ess_load_fired) {
             off_t cur = lseek(f->fd, 0, SEEK_CUR);
@@ -255,7 +256,8 @@ SHIM(ReadFileEx) {
     if (!f || !ov) { SETERR(6); RET(c, 0, 5); return; }
     off_t off = (off_t)(((uint64_t)G32(ov + 12) << 32) | G32(ov + 8));
     uint64_t t0 = host_io_in(n);
-    ssize_t r = pread(f->fd, MEM + buf, n, off);
+    ssize_t r;
+    do { r = pread(f->fd, MEM + buf, n, off); } while (r < 0 && errno == EINTR);
     host_io_out(n, t0);
     if (r < 0) { SETERR(38); RET(c, 0, 5); return; }
     if (r > 0 && f->ess_mode == 1 && !f->ess_load_fired) {

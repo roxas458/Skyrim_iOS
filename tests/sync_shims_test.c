@@ -42,6 +42,24 @@ static void *signal_later(void *p){usleep(20000);CALL("SetEvent",(uint32_t)(uint
 static uint32_t event(int manual,int signaled){return CALL("CreateEventA",0,manual,signaled,0);}
 int main(void){
     MEM=calloc(1,4<<20);setenv("FNV_NO_QOS","1",1);setenv("FNV_TRACE_SYNC","1",1);
+#ifdef SKYRIM_RUNTIME_REGRESSIONS
+    // Exercise the real table at capacity, including its lowest-free invariant.
+    enum { SLOTS=65536-64 };
+    static uint32_t handles[SLOTS];
+    static int fixture;
+    for (unsigned i=0;i<SLOTS;i++) {
+        handles[i]=handle_new(H_EVENT,&fixture);
+        if (handles[i]!=(64u+i)*4u) abort();
+    }
+    check("handle table fills to exact capacity",handle_new(H_EVENT,&fixture)==0);
+    handle_close(handles[5]);handle_close(handles[2]);handle_close(handles[SLOTS-1]);
+    check("lowest freed handle is reused",handle_new(H_EVENT,&fixture)==handles[2]);
+    check("second gap is reused",handle_new(H_EVENT,&fixture)==handles[5]);
+    check("last slot is reused",handle_new(H_EVENT,&fixture)==handles[SLOTS-1]);
+    for(unsigned i=0;i<SLOTS;i++)handle_close(handles[i]);
+    check("empty table returns original first slot",(handles[0]=handle_new(H_EVENT,&fixture))==256u);
+    handle_close(handles[0]);
+#endif
     uint32_t a=event(0,1),b=event(0,0);P32(0x50000,a);P32(0x50004,b);
     check("wait-all unsatisfied returns timeout",CALL("WaitForMultipleObjects",2,0x50000,1,0)==0x102);
     check("wait-all preserves auto-reset signal on timeout",CALL("WaitForSingleObject",a,0)==0);

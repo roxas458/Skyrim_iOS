@@ -18,10 +18,20 @@
 #define MAXH 65536
 static struct { int type; void *obj; } htab[MAXH];
 static pthread_mutex_t hlock = PTHREAD_MUTEX_INITIALIZER;
+// All slots below this hint are occupied. Closing a slot lowers it as needed.
+// Allocation still returns the lowest free handle, exactly as the old scan did.
+static uint32_t handle_first_free = 64;
 uint32_t handle_new(int type, void *obj) {
     pthread_mutex_lock(&hlock);
-    for (uint32_t i = 64; i < MAXH; i++)
-        if (!htab[i].type) { htab[i].type = type; htab[i].obj = obj; pthread_mutex_unlock(&hlock); return i * 4; }
+    for (uint32_t i = handle_first_free; i < MAXH; i++) {
+        if (!htab[i].type) {
+            htab[i].type = type; htab[i].obj = obj;
+            handle_first_free = i + 1;
+            pthread_mutex_unlock(&hlock);
+            return i * 4;
+        }
+    }
+    handle_first_free = MAXH;
     pthread_mutex_unlock(&hlock);
     return 0;
 }
@@ -43,6 +53,7 @@ static void *handle_detach(uint32_t h, int *type_out) {
         obj = htab[i].obj;
         htab[i].type = 0;
         htab[i].obj = NULL;
+        if (i >= 64 && i < handle_first_free) handle_first_free = i;
     }
     pthread_mutex_unlock(&hlock);
     if (type_out) *type_out = type;

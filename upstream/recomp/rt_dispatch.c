@@ -2,6 +2,7 @@
 #include <mach/mach_time.h>
 #include <os/lock.h>
 #include <stdlib.h>
+#include <pthread.h>
 #include "rt.h"
 
 extern const uint32_t rt_fn_addr[];
@@ -20,18 +21,24 @@ __attribute__((weak)) void rt_skse_call(CPU *c, uint32_t a) { rt_trap(c, TRAP_NO
 #define DISP_LO 0x00400000u
 #define DISP_HI 0x01080000u
 static uint32_t *disp;
+static pthread_once_t disp_once = PTHREAD_ONCE_INIT;
 static void disp_build(void) {
     uint32_t *t = calloc(DISP_HI - DISP_LO, sizeof *t);
+    if (!t) return; // low-memory fallback: sorted address lookup, no retry storm
     for (int i = 0; i < rt_fn_count; i++) {
         uint32_t a = rt_fn_addr[i];
         if (a >= DISP_LO && a < DISP_HI) t[a - DISP_LO] = (uint32_t)i + 1;
     }
-    if (!__sync_bool_compare_and_swap(&disp, NULL, t)) free(t);
+    __atomic_store_n(&disp, t, __ATOMIC_RELEASE);
 }
 static inline int fn_index(uint32_t a) {
     if (a >= DISP_LO && a < DISP_HI) {
-        if (__builtin_expect(!disp, 0)) disp_build();
-        return (int)disp[a - DISP_LO] - 1;
+        uint32_t *table = __atomic_load_n(&disp, __ATOMIC_ACQUIRE);
+        if (__builtin_expect(!table, 0)) {
+            pthread_once(&disp_once, disp_build);
+            table = __atomic_load_n(&disp, __ATOMIC_ACQUIRE);
+        }
+        if (table) return (int)table[a - DISP_LO] - 1;
     }
     int lo = 0, hi = rt_fn_count - 1;
     while (lo <= hi) {

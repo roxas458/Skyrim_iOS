@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.5 — Advanced Engine Runtime Optimization
+
+- Publish the immutable guest-function dispatch table with acquire/release semantics and initialize it once across threads. If allocation fails, use the existing sorted lookup instead of crashing or retrying allocation every call.
+- Preserve lowest-free Win32 handle allocation while avoiding repeated scans of the occupied table prefix.
+- Allocate retained file paths only for ESS handles; preserve save/load notifications and close-time ownership.
+- Retry interrupted synchronous and positional reads without changing offsets, EOF, or successful byte counts.
+- Added real runtime dispatch concurrency, full handle-table reuse, case-sensitive file and synthetic save notification regressions to CI.
+
+No changes to generated x86 arithmetic, memory ordering of guest instructions, BSA compression, VFS precedence or game data formats. Actual loading times and device CPU savings remain unmeasured.
+
+
 ## 0.2.4 — Advanced Frame Pacing & Thermal Optimization
 
 - Sample iOS thermal state and Low Power Mode at most once per second; target 30 FPS under serious/critical pressure or Low Power Mode.

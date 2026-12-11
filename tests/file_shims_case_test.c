@@ -6,12 +6,17 @@
 uint8_t *MEM;
 _Thread_local uint32_t host_last_error;
 extern const ShimTable file_shims;
+void file_close_obj(void *obj);
+static unsigned save_notifications, load_notifications;
+static char last_save_path[1024];
+void skse_cosave_notify_save(const char *path){save_notifications++;snprintf(last_save_path,sizeof last_save_path,"%s",path);}
+void skse_cosave_notify_load(const char *path){load_notifications++;snprintf(last_save_path,sizeof last_save_path,"%s",path);}
 static void *objects[32];
 static int types[32];
 uint32_t handle_new(int type,void *object){for(int i=1;i<32;i++)if(!objects[i]){objects[i]=object;types[i]=type;return i;}abort();}
 void *handle_get(uint32_t h,int type){return h<32&&types[h]==type?objects[h]:NULL;}
 int handle_type(uint32_t h){return h<32?types[h]:0;}
-void handle_close(uint32_t h){if(h<32&&objects[h]){if(types[h]==H_FILE){close(*(int *)objects[h]);free(objects[h]);}objects[h]=NULL;types[h]=0;}}
+void handle_close(uint32_t h){if(h<32&&objects[h]){if(types[h]==H_FILE){file_close_obj(objects[h]);}objects[h]=NULL;types[h]=0;}}
 static uint32_t call(const char *name,const uint32_t *args,int count){
     CPU c={0};SETREG(&c,R_ESP,0x1000);P32(0x1000,0xabc);
     for(int i=0;i<count;i++)P32(0x1004+4*i,args[i]);
@@ -34,5 +39,22 @@ int main(int argc,char **argv){
     uint32_t w[]={wide("C:\\Games\\SKYRIM\\DATA\\New.txt"),0x40000000,0,0,2,0,0};h=call("CreateFileW",w,7);check("CreateFileW resolves existing parents for new files",h!=0xffffffffu);if(h!=0xffffffffu)handle_close(h);
     uint32_t reopen[]={str("data\\NEW.TXT"),0x80000000,0,0,3,0,0};h=call("CreateFileA",reopen,7);check("Reopen new file with alternate case",h!=0xffffffffu);if(h!=0xffffffffu)handle_close(h);
     char path[1024];host_path("DATA\\not-present.bin",path,sizeof path);check("Missing leaf remains missing",access(path,F_OK)!=0);
+    uint32_t save[]={str("Data\\RuntimeFixture.ess"),0x40000000,0,0,2,0,0};
+    h=call("CreateFileA",save,7);check("create save fixture",h!=0xffffffffu);
+    if(h!=0xffffffffu){
+        memcpy(MEM+0x30000,"save",4);
+        uint32_t wr[]={h,0x30000,4,0x31000,0};
+        check("save write succeeds",call("WriteFile",wr,5)&&G32(0x31000)==4);
+        handle_close(h);
+        check("save path survives close for SKSE notification",save_notifications==1&&strstr(last_save_path,"RuntimeFixture.ess")!=NULL);
+    }
+    save[1]=0x80000000;save[4]=3;
+    h=call("CreateFileA",save,7);check("reopen save fixture",h!=0xffffffffu);
+    if(h!=0xffffffffu){
+        uint32_t rd[]={h,0x30000,4,0x31000,0};
+        check("save read and SKSE load notification",call("ReadFile",rd,5)&&G32(0x31000)==4&&load_notifications==1&&!memcmp(MEM+0x30000,"save",4));
+        check("EOF reports zero bytes",call("ReadFile",rd,5)&&G32(0x31000)==0);
+        handle_close(h);
+    }
     free(MEM);return failed?1:0;
 }
