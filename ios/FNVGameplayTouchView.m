@@ -28,6 +28,8 @@
     UITouch *_lookTouch;
     UITouch *_dragTouch;
     BOOL _primaryUsesTrigger;
+    NSMapTable *_pressOrigins;      // touch -> original location for action drags
+    FNVSwipe _swipe;
     NSMapTable *_pressed;            // UITouch -> boxed control index
     CGPoint _moveOrigin, _lookOrigin;
     CGRect _moveZone;                // where a touch takes hold of the stick, from the layout resolver
@@ -77,12 +79,15 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
     _lookGain = 1.0;
+    _swipeCamera = YES;
+    _movementDeadZone = 0.08;
     _movementRadius = 62.0;
     _moveRadius = _movementRadius;
     _moveZone = CGRectMake(0, 0, frame.size.width * FNV_STICK_ZONE_FRACTION, frame.size.height);
     _controlScale = 1.0;
     _controlOpacity = 1.0;
     _pressed = [NSMapTable strongToStrongObjectsMapTable];
+    _pressOrigins = [NSMapTable strongToStrongObjectsMapTable];
     _controls = [NSMutableArray array];
     _textSeen = 2;
 
@@ -339,6 +344,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
                 if (held.integerValue == i) { owned = YES; break; }
             if (owned) continue;
             [_pressed setObject:@(i) forKey:touch];
+            [_pressOrigins setObject:[NSValue valueWithCGPoint:p] forKey:touch];
             if (kFNVControls[i].kind == FNVControlDPad) [self dpadTo:p in:_controls[(NSUInteger)i]];
             else [self setControl:i down:YES];
             continue;
@@ -350,6 +356,8 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             }
         } else if (!_lookTouch) {                          // open area: camera
             _lookTouch = touch; _dragTouch = nil; _lookOrigin = p; _lookDeflect = CGVectorMake(0, 0);
+            FNVSwipeBegin(&_swipe,p.x,p.y,CACurrentMediaTime());
+            [self publishLook];
         }
     }
 }
@@ -365,21 +373,49 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             if (kFNVControls[held.integerValue].kind == FNVControlDPad) [self dpadTo:p in:hv];
             else if (kFNVControls[held.integerValue].camera_drag && !_lookTouch &&
                      (!_dragTouch || _dragTouch == touch)) {
-                _dragTouch = touch;
-                [self deflectFrom:hv.center to:p];
+                if (_dragTouch != touch) {
+                    _dragTouch = touch;
+                    CGPoint origin = [[_pressOrigins objectForKey:touch] CGPointValue];
+                    FNVSwipeBegin(&_swipe,origin.x,origin.y,CACurrentMediaTime()-1.0/60.0);
+                }
+                [self updateLookFrom:hv.center to:p];
             }
             continue;
         }
         if (touch == _moveTouch) {
-            FNVMove m = FNVMoveFromOffset(p.x - _moveOrigin.x, p.y - _moveOrigin.y,
-                                          MAX(1.0, _moveRadius));
+            FNVMove m = FNVMoveWithDeadZone(p.x - _moveOrigin.x, p.y - _moveOrigin.y,
+                                          MAX(1.0, _moveRadius), self.movementDeadZone);
             if (self.movementChanged) self.movementChanged((float)m.x, (float)m.y);
             _stickThumb.center = CGPointMake(_moveOrigin.x + m.x * _moveRadius,
                                              _moveOrigin.y - m.y * _moveRadius);
         } else if (touch == _lookTouch) {
-            [self deflectFrom:_lookOrigin to:p];
+            [self updateLookFrom:_lookOrigin to:p];
         }
     }
+}
+
+- (void)setSwipeCamera:(BOOL)swipeCamera {
+    if (_swipeCamera == swipeCamera) return;
+    _swipeCamera = swipeCamera;
+    [self resetTouches];
+}
+
+- (void)publishLook {
+    FNVMove swipe = FNVSwipeSample(&_swipe,CACurrentMediaTime());
+    CGFloat dx = self.swipeCamera ? swipe.x : _lookDeflect.dx;
+    CGFloat dy = self.swipeCamera ? swipe.y : _lookDeflect.dy;
+    CGFloat lx = dx * self.lookGain + _keyLook.dx;
+    CGFloat ly = dy * self.lookGain + _keyLook.dy;
+    if (self.lookChanged) self.lookChanged((float)MAX(-1.0,MIN(1.0,lx)),(float)MAX(-1.0,MIN(1.0,ly)));
+}
+
+- (void)updateLookFrom:(CGPoint)origin to:(CGPoint)p {
+    if (self.swipeCamera) {
+        FNVSwipeUpdate(&_swipe,p.x,p.y,CACurrentMediaTime());
+    } else {
+        [self deflectFrom:origin to:p];
+    }
+    [self publishLook]; // don't wait for the next display-link tick
 }
 
 - (void)deflectFrom:(CGPoint)origin to:(CGPoint)p {
@@ -396,19 +432,20 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         if (held) {
             [self setControl:held.integerValue down:NO];
             [_pressed removeObjectForKey:touch];
+            [_pressOrigins removeObjectForKey:touch];
             if (_dragTouch == touch) {
-                _dragTouch = nil; _lookDeflect = CGVectorMake(0, 0);
-                if (self.lookChanged) self.lookChanged((float)_keyLook.dx, (float)_keyLook.dy);
+                _dragTouch = nil; _lookDeflect = CGVectorMake(0, 0); _swipe = (FNVSwipe){0};
+                [self publishLook];
             }
             continue;
         }
         if (touch == _moveTouch) {
             _moveTouch = nil;
-            if (self.movementChanged) self.movementChanged(0, 0);
+            if (self.movementChanged) self.movementChanged((float)_keyMove.dx, (float)_keyMove.dy);
             [self setNeedsLayout];
         } else if (touch == _lookTouch) {
-            _lookTouch = nil; _lookDeflect = CGVectorMake(0, 0);
-            if (self.lookChanged) self.lookChanged((float)_keyLook.dx, (float)_keyLook.dy);
+            _lookTouch = nil; _lookDeflect = CGVectorMake(0, 0); _swipe = (FNVSwipe){0};
+            [self publishLook];
         }
     }
 }
@@ -428,6 +465,9 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
     for (FNVControlView *v in _controls) [self setControl:v.index down:NO];
     [_pressed removeAllObjects];
+    [_pressOrigins removeAllObjects];
+    _swipe = (FNVSwipe){0};
+    _keyMove = _keyLook = CGVectorMake(0,0);
     _moveTouch = nil; _lookTouch = nil; _dragTouch = nil; _primaryUsesTrigger = NO; _lookDeflect = CGVectorMake(0, 0);
     if (self.movementChanged) self.movementChanged(0, 0);
     if (self.lookChanged) self.lookChanged((float)_keyLook.dx, (float)_keyLook.dy);
@@ -445,12 +485,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 }
 
 - (void)onTick {
-    if (self.lookChanged) {
-        // Touch deflection and the debug keyboard add up, so either can drive the camera.
-        CGFloat lx = _lookDeflect.dx * self.lookGain + _keyLook.dx;
-        CGFloat ly = _lookDeflect.dy * self.lookGain + _keyLook.dy;
-        self.lookChanged((float)MAX(-1.0, MIN(1.0, lx)), (float)MAX(-1.0, MIN(1.0, ly)));
-    }
+    [self publishLook];
     // Menu state comes from the game itself: fnv_menu_depth() reads Skyrim's own count of
     // menus holding input. It returns -1 while the guest is not mapped yet, or if the value
     // is not a plausible depth, and the overlay then keeps the gameplay set rather than
@@ -637,7 +672,7 @@ static int FNVDikForChar(unichar c, int *shift) {
     _keyMove = CGVectorMake(x, y);
     if (!_moveTouch && self.movementChanged) self.movementChanged(x, y);
 }
-- (void)setKeyLookX:(float)x y:(float)y { _keyLook = CGVectorMake(x, y); }
+- (void)setKeyLookX:(float)x y:(float)y { _keyLook = CGVectorMake(x, y); [self publishLook]; }
 // A conversation is not a menu to the one thing that asks: the Settings button rides on this,
 // and the point of the dialogue set is that those two buttons are the only ones on screen.
 - (BOOL)isMenuOpen { return _gameMode != 0 && !(_gameMode & FNVModeDialogue); }

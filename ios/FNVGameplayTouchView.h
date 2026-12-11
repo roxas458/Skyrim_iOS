@@ -3,6 +3,8 @@
 @interface FNVGameplayTouchView : UIView
 @property (nonatomic, copy) void (^movementChanged)(float right, float forward);
 @property (nonatomic, copy) void (^lookChanged)(float x, float y);   // stick deflection, -1..1
+@property (nonatomic) BOOL swipeCamera;         // relative swipe or legacy held deflection
+@property (nonatomic) CGFloat movementDeadZone; // radial fraction, 0..0.30
 @property (nonatomic) CGFloat lookGain;        // multiplies camera deflection
 @property (nonatomic) CGFloat movementRadius;  // UIKit points; the stick's own size in the layout editor multiplies it
 @property (nonatomic) CGFloat controlScale;    // size and spacing of the on-screen controls

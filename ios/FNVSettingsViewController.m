@@ -550,6 +550,19 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
             text:^NSString *(double v){ return [NSString stringWithFormat:@"%.1f×", v]; }
             note:^NSString *{ return @"How far the camera turns for the same finger movement."; }];
 
+        FNVRow *cameraMode = [self segmentsTitled:@"Camera mode"
+            options:@[@"Swipe", @"Stick"] values:@[@1,@0]
+            get:^double{ return s.swipeCamera ? 1 : 0; }
+            set:^(double v){ s.swipeCamera = v != 0; }
+            note:^NSString *{ return s.swipeCamera ? @"Turn by sliding a finger. The view settles when you stop moving."
+                                                    : @"Hold your finger off center to keep turning."; }];
+
+        FNVRow *deadZone = [self sliderTitled:@"Stick dead zone"
+            min:0 max:0.30 step:0.01
+            get:^double{ return s.movementDeadZone; } set:^(double v){ s.movementDeadZone = (CGFloat)v; }
+            text:^NSString *(double v){ return Pct(v); }
+            note:^NSString *{ return @"Ignore small movements near the center without losing full-speed movement."; }];
+
         FNVRow *radius = [self sliderTitled:@"Movement stick radius"
             min:FNVSettings.movementRadiusMin max:FNVSettings.movementRadiusMax step:2
             get:^double{ return s.movementRadius; } set:^(double v){ s.movementRadius = (CGFloat)v; }
@@ -566,7 +579,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
 
         add(@"Rendering", @[up, aa],
             @"Upscaler and anti-aliasing apply at once. Quality presets, texture detail, shadows, draw distances and render scale are configured in the launcher before starting the game.");
-        add(@"On-screen controls", @[vis, size, opacity, look, radius], @"");
+        add(@"On-screen controls", @[vis, size, opacity, cameraMode, look, radius, deadZone], @"");
         add(@"Layout", @[edit], @"Move, resize or hide individual buttons, separately for play and for menus.");
         add(@"", @[reset],
             @"Resets upscaler, anti-aliasing and the controls on this screen. It does not touch render scale, game graphics in SkyrimPrefs.ini or your control layout; reset that from the layout editor.\n\nThis screen opens from the Settings button in the top right of the main menu and of every in-game menu (press Menu in play to get to one). It is never on screen during play, so it cannot be hit in a fight.");

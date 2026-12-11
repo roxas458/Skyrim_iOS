@@ -45,6 +45,13 @@ jobs:
           xcrun clang -O2 -pthread -DSKYRIM_RUNTIME_REGRESSIONS -I upstream/recomp/host -I upstream/recomp tests/sync_shims_test.c upstream/recomp/host/shims_sync.c -o /tmp/skyrim-sync-test
           /tmp/skyrim-sync-test
       - run: python3 tests/file_shims_case_test.py
+      - name: Touch camera and input regressions
+        run: |
+          set -eu
+          cc -std=c11 -Wall -Wextra -Werror -I ios tests/touch_camera_math_test.c -lm -o /tmp/skyrim-touch-test
+          /tmp/skyrim-touch-test
+          cc -std=gnu11 -Wall -Wextra -Werror -pthread -I ios -I upstream/recomp/host tests/ios_pad_reset_test.c ios/FNVPad.c -lm -o /tmp/skyrim-pad-test
+          /tmp/skyrim-pad-test
       - run: python3 tests/ios_layout_test.py
       - run: python3 tests/movie_draw_test.py
       - run: python3 tests/heap_diagnostics_test.py

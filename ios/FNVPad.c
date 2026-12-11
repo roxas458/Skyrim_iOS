@@ -130,9 +130,9 @@ void fnv_pad_reset(void) {
     if (buttons || triggers[0] || triggers[1]) {
         buttons = 0; triggers[0] = triggers[1] = 0; packet++;
     }
-    uint32_t next_pkt = physical.packet + 1;
-    memset(&physical, 0, sizeof physical);
-    physical.packet = next_pkt;
+    if (look_x || look_y) packet++;
+    look_x = look_y = 0; look_ns = 0;
+    // Resetting the overlay must not cancel an independent controller.
     pthread_mutex_unlock(&lock);
 }
 

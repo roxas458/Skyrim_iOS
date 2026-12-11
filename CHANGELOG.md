@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 — Advanced Touch & Camera Controls
+
+- Default to relative swipe-driven analog camera input, with immediate updates on touch movement and a short decay when motion stops. Keep the legacy held-stick camera as a selectable mode.
+- Add a persistent 0–30% radial movement dead zone (default 8%) with full-range rescaling and live controls settings.
+- Use the original touch location when starting an action-button camera drag. Free camera touch retains priority. Release sends neutral input immediately, and releasing touch movement restores debug keyboard movement.
+- Clear stale touch look and keyboard state on overlay reset without erasing independently supplied physical controller state.
+- Add portable camera and actual iOS pad regressions, plus native settings persistence and dead-zone checks.
+
+The camera remains on the original analog gamepad path, not a direct mouse-look injection. Sensitivity, gamepad polling, real device latency and playability still require device validation. Existing gameplay bindings and layouts remain unchanged.
+
+
 ## 0.3.0 — Native Mobile Controls
 
 - Refined native UIKit HUD with translucent circular controls, SF Symbols and readable labels. Scale the joystick thumb with the configured radius.

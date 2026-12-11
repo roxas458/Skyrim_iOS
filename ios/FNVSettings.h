@@ -84,6 +84,8 @@ extern const BOOL FNVSettingsControllerDetectionWired;
 // --- Controls ---------------------------------------------------------------------------
 @property (nonatomic) CGFloat controlScale;          // 0.6..1.6
 @property (nonatomic) CGFloat controlOpacity;        // 0.2..1.0
+@property (nonatomic) BOOL swipeCamera;
+@property (nonatomic) CGFloat movementDeadZone;      // 0..0.30
 @property (nonatomic) CGFloat lookGain;              // 0.5..2.0 camera sensitivity
 @property (nonatomic) CGFloat movementRadius;        // 40..110 points
 @property (nonatomic) FNVControlsVisibility controlsVisibility;

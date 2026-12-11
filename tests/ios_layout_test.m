@@ -921,6 +921,7 @@ static float gMoveX, gMoveY;
 static TestOverlay *OpenOverlay(CGRect bounds, UIEdgeInsets in, CGFloat radius) {
     TestOverlay *v = [[TestOverlay alloc] initWithFrame:bounds];
     v.insets = in; v.movementRadius = radius; v.controlScale = 1.0;
+    v.movementDeadZone = 0; // legacy geometry assertions; dead-zone behavior tested separately
     gMoveX = gMoveY = 0;
     v.movementChanged = ^(float x, float y) { gMoveX = x; gMoveY = y; };
     [v setNeedsLayout]; [v layoutIfNeeded];
@@ -1043,6 +1044,14 @@ static void TestStickTouchHandling(void) {
     Up(v, mt);
     [v setValue:@0 forKey:@"_gameMode"];
     [st resetAll];
+    v.movementDeadZone=0.10;
+    [v setNeedsLayout];[v layoutIfNeeded];
+    FakeTouch *small=Down(v,100,400);
+    Move(v,small,103,400);
+    CHECK(NEAR(gMoveX,0) && NEAR(gMoveY,0), "dead zone emitted movement");
+    Move(v,small,162,400);
+    CHECK(NEAR(gMoveX,1), "dead zone lost full speed");
+    Up(v,small);
 }
 
 // The overlay has no gestures. The one it had counted the touches in the event and, on the third,
@@ -1381,6 +1390,10 @@ static void TestSettingsAndIni(void) {
     // Defaults equal what FNVApp used to hard-code and what the overlay starts with.
     CHECK(s.renderScalePct == 65 && s.upscaler == 1 && s.antiAliasing == 0, "graphics defaults");
     CHECK(s.controlScale == 1.0 && s.controlOpacity == 1.0 && s.lookGain == 1.0 && s.movementRadius == 62.0, "control defaults");
+    CHECK(s.swipeCamera && NEAR(s.movementDeadZone,0.08), "new camera defaults");
+    s.movementDeadZone=0.9; CHECK(NEAR(s.movementDeadZone,0.30), "dead-zone clamp");
+    s.swipeCamera=NO; FNVSettings *cameraReload=[FNVSettings new];
+    CHECK(!cameraReload.swipeCamera && NEAR(cameraReload.movementDeadZone,0.30), "camera settings persistence");
     CHECK(s.controlsVisibility == FNVControlsAutomatic, "visibility default");
 
     // Visibility: Always/Never are absolute; Automatic follows the pad, and today the pad is 0.

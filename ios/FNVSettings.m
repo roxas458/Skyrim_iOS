@@ -59,6 +59,8 @@ static CGFloat DefaultControlScale(void) {
                           FNVSettings.controlScaleMin, FNVSettings.controlScaleMax);
     _controlOpacity = Clamp([self real:KEY("controlOpacity") fallback:1.0 from:ud],
                             FNVSettings.controlOpacityMin, FNVSettings.controlOpacityMax);
+    _swipeCamera = [self integer:KEY("swipeCamera") fallback:1 from:ud] != 0;
+    _movementDeadZone = Clamp([self real:KEY("movementDeadZone") fallback:0.08 from:ud],0,0.30);
     _lookGain = Clamp([self real:KEY("lookGain") fallback:1.0 from:ud],
                       FNVSettings.lookGainMin, FNVSettings.lookGainMax);
     _movementRadius = Clamp([self real:KEY("movementRadius") fallback:62.0 from:ud],
@@ -132,6 +134,15 @@ static CGFloat DefaultControlScale(void) {
     if (v == _controlOpacity) return;
     _controlOpacity = v; [self changedKey:KEY("controlOpacity") value:@(v)];
 }
+- (void)setSwipeCamera:(BOOL)v {
+    if (_swipeCamera == v) return;
+    _swipeCamera = v; [self changedKey:KEY("swipeCamera") value:@(v)];
+}
+- (void)setMovementDeadZone:(CGFloat)v {
+    v = isfinite(v) ? Clamp(v,0,0.30) : 0.08;
+    if (_movementDeadZone == v) return;
+    _movementDeadZone = v; [self changedKey:KEY("movementDeadZone") value:@(v)];
+}
 - (void)setLookGain:(CGFloat)v {
     v = Clamp(v, FNVSettings.lookGainMin, FNVSettings.lookGainMax);
     if (v == _lookGain) return;
@@ -171,6 +182,7 @@ static CGFloat DefaultControlScale(void) {
 
 - (void)resetControlSettings {
     self.controlScale = DefaultControlScale(); self.controlOpacity = 1.0; self.lookGain = 1.0;
+    self.swipeCamera = YES; self.movementDeadZone = 0.08;
     self.movementRadius = 62.0; self.controlsVisibility = FNVControlsAutomatic;
 }
 - (void)resetGraphicsSettings {

@@ -25,4 +25,4 @@ int fnv_pad_connected(void);
 // --- Shared ------------------------------------------------------------------
 int fnv_analog_enabled(void);
 void fnv_pad_snapshot(FNVPadState *state);
-void fnv_pad_reset(void);
+void fnv_pad_reset(void); // clear touch overlay state; preserve independent physical input
