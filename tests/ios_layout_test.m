@@ -42,9 +42,11 @@ static int g_menuDepth = -1, g_worldLoaded = -1, g_journalOpen = -1, g_loadScree
 void input_key(int dik, int down) { (void)dik; (void)down; }
 int fnv_menu_depth(void) { return g_menuDepth; }
 int fnv_world_loaded(void) { return g_worldLoaded; }
-int fnv_weapon_drawn(void) { return -1; }
+static int g_weaponDrawn=-1;
+int fnv_weapon_drawn(void) { return g_weaponDrawn; }
 int fnv_journal_open(void) { return g_journalOpen; }
-int fnv_dialogue_open(void) { return -1; }
+static int g_dialogueOpen=-1;
+int fnv_dialogue_open(void) { return g_dialogueOpen; }
 int fnv_text_input_wanted(void) { return -1; }
 int fnv_load_screen(int depth, int world) { (void)depth; (void)world; return g_loadScreen; }
 
@@ -1405,6 +1407,40 @@ static void TestJournalSwitchImmediate(void) {
     g_menuDepth = -1; g_worldLoaded = -1; g_journalOpen = -1; g_loadScreen = -1;
 }
 
+static void TestContextTransitions(void) {
+    FNVLayoutStore *st=FNVLayoutStore.shared;[st resetAll];
+    CGRect b=kScreens[0].b; UIEdgeInsets in=kScreens[0].in;
+    TestOverlay *v=OpenOverlay(b,in,62);
+    FNVLayoutSpace sp=StickSpace(b,in,1.0,62);
+    FNVPlacement primary=FNVLayoutResolve(Find("primary"),FNVLayoutSetPlay,sp);
+    FakeTouch *move=Down(v,100,400);
+    Move(v,move,162,400);
+    FakeTouch *activate=Down(v,primary.center.x,primary.center.y);
+    CHECK(g_padDown&&g_padMask==0x1000,"activate before weapon transition");
+    g_weaponDrawn=1;Call1(v,@"onTick",nil);
+    CHECK(!g_padDown&&Peek(v,@"_moveTouch")==move,"weapon transition did not release activate while preserving movement");
+    Up(v,activate);Up(v,move);
+    [v layoutIfNeeded];
+    FakeTouch *attack=Down(v,primary.center.x,primary.center.y);
+    CHECK(g_triggerDown,"drawn-state primary");
+    g_weaponDrawn=0;Call1(v,@"onTick",nil);
+    CHECK(!g_triggerDown,"weapon sheathe left trigger held");
+    Up(v,attack);
+    g_worldLoaded=1;g_menuDepth=0;g_loadScreen=0;g_dialogueOpen=1;
+    for(int i=0;i<4;i++)Call1(v,@"onTick",nil);
+    CHECK([Peek(v,@"_gameMode") intValue]==FNVModeDialogue,"dialogue mode not selected");
+    [v layoutIfNeeded];
+    FNVPlacement reply=FNVLayoutResolve(Find("primary"),FNVLayoutSetMenu,sp);
+    FakeTouch *answer=Down(v,reply.center.x,reply.center.y);
+    CHECK(g_padDown&&g_padMask==0x1000,"dialogue reply");
+    g_dialogueOpen=0;
+    for(int i=0;i<4;i++)Call1(v,@"onTick",nil);
+    CHECK(!g_padDown&&[Peek(v,@"_gameMode") intValue]==0,"dialogue exit left a pressed action");
+    Up(v,answer);
+    g_worldLoaded=g_menuDepth=g_loadScreen=g_dialogueOpen=g_weaponDrawn=-1;
+    [st resetAll];
+}
+
 static NSString *Slurp(NSString *p) {
     return [NSString stringWithContentsOfFile:p encoding:NSISOLatin1StringEncoding error:NULL];
 }
@@ -1416,6 +1452,11 @@ static void TestSettingsAndIni(void) {
     CHECK(s.renderScalePct == 65 && s.upscaler == 1 && s.antiAliasing == 0, "graphics defaults");
     CHECK(s.controlScale == 1.0 && s.controlOpacity == 1.0 && s.lookGain == 1.0 && s.movementRadius == 62.0, "control defaults");
     CHECK(s.swipeCamera && NEAR(s.movementDeadZone,0.08), "new camera defaults");
+    CHECK(s.hapticLevel==1,"default haptics");
+    s.hapticLevel=99;CHECK(s.hapticLevel==3,"haptics clamp");
+    FNVSettings *hapticReload=[FNVSettings new];
+    CHECK(hapticReload.hapticLevel==3,"haptic persistence");
+    s.hapticLevel=0;CHECK(s.hapticLevel==0,"haptics off");
     s.movementDeadZone=0.9; CHECK(NEAR(s.movementDeadZone,0.30), "dead-zone clamp");
     s.swipeCamera=NO; FNVSettings *cameraReload=[FNVSettings new];
     CHECK(!cameraReload.swipeCamera && NEAR(cameraReload.movementDeadZone,0.30), "camera settings persistence");
@@ -2652,6 +2693,7 @@ int main(void) {
         TestEditorChromeFollowsTheLayout();
         TestEditorMovesTheStick();
         TestJournalSwitchImmediate();
+        TestContextTransitions();
         TestRenderSizeMatchesDisplay();
         TestSettingsAndIni();
         TestGameGraphics();

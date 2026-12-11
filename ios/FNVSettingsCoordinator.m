@@ -103,6 +103,7 @@ static const NSTimeInterval kPollInterval = 0.1;
     t.controlScale = s.controlScale;
     t.controlOpacity = s.controlOpacity;
     t.lookGain = s.lookGain;
+    t.hapticLevel = s.hapticLevel;
     t.swipeCamera = s.swipeCamera;
     t.movementDeadZone = s.movementDeadZone;
     t.movementRadius = s.movementRadius;

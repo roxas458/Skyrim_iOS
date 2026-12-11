@@ -1,7 +1,7 @@
 """Shared identity for the iOS packager and package validator."""
 import re
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 def app_identity(target):
     if target not in ("game", "probe", "host-check"):

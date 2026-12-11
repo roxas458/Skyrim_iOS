@@ -1,6 +1,7 @@
 #import "FNVGameplayTouchView.h"
 #import "FNVTouchMath.h"
 #import "FNVTouchLayout.h"
+#import "FNVHUDPolicy.h"
 #import "FNVLayoutStore.h"
 #import "FNVTextEntry.h"
 #include "input.h"
@@ -28,6 +29,8 @@
     UITouch *_lookTouch;
     UITouch *_dragTouch;
     BOOL _primaryUsesTrigger;
+    UIImpactFeedbackGenerator *_haptic;
+    double _lastHaptic;
     NSMapTable *_pressOrigins;      // touch -> original location for action drags
     FNVSwipe _swipe;
     NSMapTable *_pressed;            // UITouch -> boxed control index
@@ -57,7 +60,7 @@ static const CGFloat kLookDeadZone = 7.0;
 // SF Symbols are rendered locally by UIKit; no game art or external assets.
 static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     if (c->kind == FNVControlPrimary) return mode ? @"checkmark" : drawn ? @"flame" : @"hand.tap";
-    if (!strcmp(c->id,"lhand")) return @"shield";
+    if (!strcmp(c->id,"lhand")) return @"hand.raised";
     if (!strcmp(c->id,"interact")) return @"hand.tap";
     if (!strcmp(c->id,"weapon")) return drawn ? @"arrow.down.to.line" : @"arrow.up.to.line";
     if (!strcmp(c->id,"jump")) return @"arrow.up";
@@ -79,6 +82,8 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
     _lookGain = 1.0;
+    _hapticLevel = 1;
+    _lastHaptic = -1;
     _swipeCamera = YES;
     _movementDeadZone = 0.08;
     _movementRadius = 62.0;
@@ -185,9 +190,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         const FNVControl *c = &kFNVControls[v.index];
         if (c->kind == FNVControlStick) { v.hidden = YES; continue; }   // the ring below is its view
         uint8_t mode = _gameMode ? _gameMode : (_weaponDrawn ? FNVModeDrawn : FNVModeSheathed);
+        BOOL wasHidden = v.hidden;
         v.hidden = !(c->modes & mode);
         if (c->kind == FNVControlPrimary)
-            v.caption.text = _gameMode ? @"Accept" : (_weaponDrawn ? @"Attack" : @"Interact");
+            v.caption.text = (_gameMode & FNVModeDialogue) ? @"Reply" : _gameMode ? @"Accept" : (_weaponDrawn ? @"Attack" : @"Interact");
         else if (c->mask == 0x2000 && c->kind == FNVControlButton)
             v.caption.text = (_gameMode & FNVModeDialogue) ? @"Exit"
                            : _gameMode ? @"Back" : @"Menu";
@@ -203,6 +209,14 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         v.center = place.center;
         v.layer.cornerRadius = rad;
         v.alpha = MAX(0.15,self.controlOpacity * [FNVLayoutStore.shared opacityForControl:c inSet:FNVLayoutSetForMode(mode)]);
+        // Hide immediately for correct hit testing; only newly visible controls fade in.
+        // Respect Reduce Motion and avoid animating offscreen test/layout passes.
+        if (v.hidden) [v.layer removeAnimationForKey:@"hud.appear"];
+        else if (wasHidden && self.window && !UIAccessibilityIsReduceMotionEnabled()) {
+            CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue=@0;fade.toValue=@(v.alpha);fade.duration=0.15;
+            [v.layer addAnimation:fade forKey:@"hud.appear"];
+        }
         if (v.arrows) {
             CGFloat g = rad * 0.52, box = rad * 0.52;
             CGPoint at[4] = {{0, -g}, {0, g}, {-g, 0}, {g, 0}};
@@ -321,7 +335,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         return;                   // a zone, not a button: nothing to press, and no view to tint
     default:
         fnv_pad_button(c->mask, down);
-        if (down && !_gameMode && (c->mask == 0x0010 || c->mask == 0x2000 || c->mask == 0x0020))
+        if (down && !_gameMode && FNVHUDMenuShortcut(c->mask))
             _menuRequestedAt = CACurrentMediaTime();
         // Ready Weapon changes what the primary button does, but the overlay does not decide
         // that -- the game does, and onTick reads it. Guessing here is what used to drift.
@@ -329,7 +343,38 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
     FNVControlView *v = _controls[(NSUInteger)i];
     v.backgroundColor = [(down ? UIColor.whiteColor : UIColor.blackColor)
-                         colorWithAlphaComponent:down ? 0.34 : 0.26];
+                         colorWithAlphaComponent:down ? 0.34 : 0.20];
+    v.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:down ? 0.95 : 0.42].CGColor;
+}
+
+// The pulse acknowledges accepted touch input, not a game event or hit result.
+- (void)setHapticLevel:(NSInteger)level {
+    NSInteger next=FNVHUDHapticLevel((int)MAX(0,MIN(3,level)));
+    if (_hapticLevel==next) return;
+    _hapticLevel=next;_haptic=nil;_lastHaptic=-1;
+}
+- (void)feedbackForAcceptedPress {
+    BOOL eligible=self.window!=nil && !self.hidden &&
+        UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone &&
+        UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    if (!FNVHUDHapticPulse(&_lastHaptic,(int)self.hapticLevel,eligible,CACurrentMediaTime())) return;
+    if (!_haptic) {
+        UIImpactFeedbackStyle style=self.hapticLevel==3?UIImpactFeedbackStyleHeavy:
+            self.hapticLevel==2?UIImpactFeedbackStyleMedium:UIImpactFeedbackStyleLight;
+        _haptic=[[UIImpactFeedbackGenerator alloc] initWithStyle:style];
+    }
+    [_haptic impactOccurred];
+}
+- (void)releaseChangedWeaponActions:(BOOL)drawn {
+    // Movement and free look remain held. Release primary and any action that
+    // will disappear BEFORE swapping its binding/visibility.
+    NSMutableSet *release=[NSMutableSet set];
+    for (UITouch *touch in _pressed.keyEnumerator) {
+        NSNumber *index=[_pressed objectForKey:touch];
+        if (index && FNVHUDReleaseForWeapon(&kFNVControls[index.unsignedIntegerValue],drawn))
+            [release addObject:touch];
+    }
+    [self releaseTouches:release];
 }
 
 // ---- touches -----------------------------------------------------------------------------
@@ -347,6 +392,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             [_pressOrigins setObject:[NSValue valueWithCGPoint:p] forKey:touch];
             if (kFNVControls[i].kind == FNVControlDPad) [self dpadTo:p in:_controls[(NSUInteger)i]];
             else [self setControl:i down:YES];
+            [self feedbackForAcceptedPress];
             continue;
         }
         if (CGRectContainsPoint(_moveZone, p)) {          // the stick's zone (FNVLayoutStickZone)
@@ -463,7 +509,8 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         lv.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.26];
         lv.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.42].CGColor;
     }
-    for (FNVControlView *v in _controls) [self setControl:v.index down:NO];
+    [self releaseTouches:[NSSet setWithArray:_pressed.keyEnumerator.allObjects]];
+    _dpadMask=0;
     [_pressed removeAllObjects];
     [_pressOrigins removeAllObjects];
     _swipe = (FNVSwipe){0};
@@ -475,7 +522,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     [self setNeedsLayout];
 }
 
-- (void)willResign:(NSNotification *)n { [self resetTouches]; }
+- (void)willResign:(NSNotification *)n { [self resetTouches]; _haptic=nil; _lastHaptic=-1; }
 
 // What the left hand is holding decides this label. The game state behind it -- which form is
 // equipped in the left hand -- is not wired up yet, so it reads as the generic hand for now and
@@ -494,7 +541,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     // Whether a weapon or spell is out comes from the game as well, so the Draw/Sheathe label
     // and the primary button follow it even when the game puts the weapon away by itself.
     int drawn = fnv_weapon_drawn();
-    if (drawn >= 0 && (BOOL)drawn != _weaponDrawn) { _weaponDrawn = (BOOL)drawn; [self setNeedsLayout]; }
+    if (drawn >= 0 && (BOOL)drawn != _weaponDrawn) {
+        if (!_gameMode) [self releaseChangedWeaponActions:(BOOL)drawn];
+        _weaponDrawn = (BOOL)drawn; [self setNeedsLayout];
+    }
 
     int depth = fnv_menu_depth(), world = fnv_world_loaded();
     if (depth >= 0 && world >= 0) {
@@ -538,6 +588,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
         // hold for a few ticks before the overlay acts on it. Three at 60 Hz is 50 ms: too
         // short to notice, long enough that no transient survives it. The rule is
         // fnv_layout_settle(), so that the test replays the code that runs here.
+        uint8_t previousMode=_gameMode;
         if (fnv_layout_settle(&_gameMode, &_pendingMode, &_pendingTicks, mode, loading)) {
             fprintf(stderr, "[overlay] %s (menu depth %d, world %d)\n",
                     mode == FNVModeFrontend ? "frontend layout"
@@ -546,7 +597,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
                     : mode ? "menu layout" : "gameplay layout", depth, world);
             // A menu takes the stick for navigation, so drop any camera deflection and let go
             // of anything held down; otherwise a button stays pressed behind the menu.
-            if (mode) { _lookDeflect = CGVectorMake(0, 0); [self resetTouches]; }
+            if (FNVHUDResetForMode(previousMode,mode)) [self resetTouches];
             [self setNeedsLayout];
         }
     }

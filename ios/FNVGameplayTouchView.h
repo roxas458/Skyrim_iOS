@@ -3,6 +3,7 @@
 @interface FNVGameplayTouchView : UIView
 @property (nonatomic, copy) void (^movementChanged)(float right, float forward);
 @property (nonatomic, copy) void (^lookChanged)(float x, float y);   // stick deflection, -1..1
+@property (nonatomic) NSInteger hapticLevel;  // 0 off, 1 light, 2 medium, 3 strong
 @property (nonatomic) BOOL swipeCamera;         // relative swipe or legacy held deflection
 @property (nonatomic) CGFloat movementDeadZone; // radial fraction, 0..0.30
 @property (nonatomic) CGFloat lookGain;        // multiplies camera deflection

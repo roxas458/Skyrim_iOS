@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.3 — Contextual Controls & Haptics
+
+- Add native UIKit impact feedback on accepted button presses on active, supported iPhones, with Off/Light/Medium/Strong settings and a 45 ms cooldown. No feedback for rejected duplicate touches or button release; no invented hit/loot detection.
+- Release obsolete action touches before a weapon-state change while preserving movement and free camera input. Reset held controls entering and leaving menu/dialogue/frontend contexts, without resetting for journal submode changes.
+- Use the existing measured dialogue state for Reply/Exit controls; recognize Favorites as an explicit menu request to avoid the loading-screen hold.
+- Fade newly visible controls in over 150 ms, honor Reduce Motion, and hide inactive controls immediately for correct hit testing. Refine pressed outlines and use a generic left-hand icon.
+- Add native context-transition, settings and portable haptic-policy regressions.
+
+Container-specific commands and game-event haptics still need verified guest state probes. Haptic hardware output, visual transitions and real-device interaction require device testing. No changes to guest gameplay logic, save data or layout positions.
+
+
 ## 0.3.2 — Advanced HUD & Layout Editor
 
 - Persist per-control opacity multipliers in the existing v2 layout schema, independently for gameplay and menus. Geometry edits preserve opacity; reset restores the device default.

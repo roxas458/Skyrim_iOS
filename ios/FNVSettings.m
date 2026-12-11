@@ -59,6 +59,7 @@ static CGFloat DefaultControlScale(void) {
                           FNVSettings.controlScaleMin, FNVSettings.controlScaleMax);
     _controlOpacity = Clamp([self real:KEY("controlOpacity") fallback:1.0 from:ud],
                             FNVSettings.controlOpacityMin, FNVSettings.controlOpacityMax);
+    _hapticLevel = MAX(0,MIN(3,[self integer:KEY("hapticLevel") fallback:1 from:ud]));
     _swipeCamera = [self integer:KEY("swipeCamera") fallback:1 from:ud] != 0;
     _movementDeadZone = Clamp([self real:KEY("movementDeadZone") fallback:0.08 from:ud],0,0.30);
     _lookGain = Clamp([self real:KEY("lookGain") fallback:1.0 from:ud],
@@ -134,6 +135,11 @@ static CGFloat DefaultControlScale(void) {
     if (v == _controlOpacity) return;
     _controlOpacity = v; [self changedKey:KEY("controlOpacity") value:@(v)];
 }
+- (void)setHapticLevel:(NSInteger)v {
+    v=MAX(0,MIN(3,v));
+    if (_hapticLevel==v) return;
+    _hapticLevel=v;[self changedKey:KEY("hapticLevel") value:@(v)];
+}
 - (void)setSwipeCamera:(BOOL)v {
     if (_swipeCamera == v) return;
     _swipeCamera = v; [self changedKey:KEY("swipeCamera") value:@(v)];
@@ -182,6 +188,7 @@ static CGFloat DefaultControlScale(void) {
 
 - (void)resetControlSettings {
     self.controlScale = DefaultControlScale(); self.controlOpacity = 1.0; self.lookGain = 1.0;
+    self.hapticLevel = 1;
     self.swipeCamera = YES; self.movementDeadZone = 0.08;
     self.movementRadius = 62.0; self.controlsVisibility = FNVControlsAutomatic;
 }

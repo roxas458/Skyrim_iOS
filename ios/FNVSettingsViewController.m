@@ -569,6 +569,12 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
             text:^NSString *(double v){ return [NSString stringWithFormat:@"%.0f pt", v]; }
             note:^NSString *{ return @"How far your thumb moves from where it lands for full speed. Smaller reaches full speed sooner. Move or resize the stick itself from Edit Control Layout."; }];
 
+        FNVRow *haptics = [self segmentsTitled:@"Touch feedback"
+            options:@[@"Off", @"Light", @"Medium", @"Strong"] values:@[@0,@1,@2,@3]
+            get:^double{ return s.hapticLevel; }
+            set:^(double v){ s.hapticLevel=(NSInteger)v; }
+            note:^NSString *{ return @"Short feedback for accepted button presses on supported iPhones. Does not indicate a successful in-game action."; }];
+
         FNVRow *edit = [FNVRow new];
         edit.kind = FNVRowAction; edit.title = @"Edit Control Layout…"; edit.disclosure = YES;
         edit.action = ^{ if (weak.onEditLayout) weak.onEditLayout(); };
@@ -579,7 +585,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
 
         add(@"Rendering", @[up, aa],
             @"Upscaler and anti-aliasing apply at once. Quality presets, texture detail, shadows, draw distances and render scale are configured in the launcher before starting the game.");
-        add(@"On-screen controls", @[vis, size, opacity, cameraMode, look, radius, deadZone], @"");
+        add(@"On-screen controls", @[vis, size, opacity, cameraMode, look, radius, deadZone, haptics], @"");
         add(@"Layout", @[edit], @"Move, resize or hide individual buttons, separately for play and for menus.");
         add(@"", @[reset],
             @"Resets upscaler, anti-aliasing and the controls on this screen. It does not touch render scale, game graphics in SkyrimPrefs.ini or your control layout; reset that from the layout editor.\n\nThis screen opens from the Settings button in the top right of the main menu and of every in-game menu (press Menu in play to get to one). It is never on screen during play, so it cannot be hit in a fight.");
