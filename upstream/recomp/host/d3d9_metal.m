@@ -1562,10 +1562,10 @@ static int setup_draw(D3DState *s) {
                 uint32_t vdata = G32(OBJ_F(s->stream[0], B_DATA));
                 float v[4] = {0, 0, 0, 1};
                 memcpy(v, MEM + vdata + s->stream_off[0], 16);
-                const float *m = s->vsc;
-                float cx = v[0]*m[0] + v[1]*m[1] + v[2]*m[2] + v[3]*m[3];
-                float cy = v[0]*m[4] + v[1]*m[5] + v[2]*m[6] + v[3]*m[7];
-                float cw = v[0]*m[12] + v[1]*m[13] + v[2]*m[14] + v[3]*m[15];
+                const float (*m)[4] = s->vsc;
+                float cx = v[0]*m[0][0] + v[1]*m[0][1] + v[2]*m[0][2] + v[3]*m[0][3];
+                float cy = v[0]*m[1][0] + v[1]*m[1][1] + v[2]*m[1][2] + v[3]*m[1][3];
+                float cw = v[0]*m[3][0] + v[1]*m[3][1] + v[2]*m[3][2] + v[3]*m[3][3];
                 if (cw > 0.0001f) {
                     float sx = (cx / cw * 0.5f + 0.5f), sy = (0.5f - cy / cw * 0.5f);
                     if (fabsf(sx - want_x) < 0.06f && fabsf(sy - want_y) < 0.04f)

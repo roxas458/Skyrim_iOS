@@ -9,6 +9,8 @@ on:
       - 'tools/verify_ipa.py'
       - 'tests/app_identity_test.py'
       - 'ios/**'
+      - 'upstream/recomp/**'
+      - 'tests/**'
       - '.github/workflows/probe.yml'
 permissions:
   contents: read
@@ -20,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash tests/run.sh
       - run: python3 tests/app_identity_test.py
+      - run: python3 tests/probe_runtime_test.py
       - run: python3 tools/build_ios.py probe
       - run: python3 tools/verify_ipa.py build/FNVShimProbe.ipa --target probe --receipt build/probe-validation.json
       - name: Check device platform and UIKit linkage
@@ -33,5 +36,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FNVShimProbe-iPhone
-          path: build/FNVShimProbe.ipa
-          retention-days: 1
+          path: |
+            build/FNVShimProbe.ipa
+            build/probe-validation.json
+          if-no-files-found: error
+          retention-days: 7
+  game-host:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/build_ios.py host-check

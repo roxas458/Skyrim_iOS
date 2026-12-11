@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 — Native Build & Runtime Stabilization
+
+- Implemented the six missing probe-only host symbols without replacing production game diagnostics.
+- Guarded guest-state reads and diagnostic dumps when no game executable is loaded.
+- Corrected the Metal matrix diagnostic pointer type without changing matrix indexing semantics.
+- Added regression checks for missing-image state, empty diagnostic buffers and zero IO counters.
+- Expanded native CI to compile the real iOS game host separately and retain the probe IPA and validation receipt.
+
+Full game builds and physical-device performance remain unverified.
+
 ## 0.1.0 — Project Foundation
 
 - Introduced shared Skyrim_iOS package identity and version metadata.

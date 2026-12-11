@@ -42,6 +42,14 @@ int main(void) {
     input_mouse_move(6, -3);
     int rc = fnv_probe(3);
     assert(rc == 0 && clears == 3);
+    // Synthetic guest memory exists but has no executable image. All contextual
+    // reads must return unknown without touching uncommitted game memory.
+    assert(fnv_menu_depth() == -1);
+    assert(fnv_journal_open() == -1);
+    assert(fnv_weapon_drawn() == -1);
+    assert(fnv_dialogue_open() == -1);
+    assert(fnv_text_input_wanted() == -1);
+    assert(fnv_world_loaded() == -1);
     puts("PASS: dynamic guest map, D3D COM device/clear/present, keyboard/mouse/gamepad poll");
     return rc;
 }

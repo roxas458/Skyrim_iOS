@@ -16,7 +16,7 @@ extern uint8_t *MEM;
 extern uint32_t host_image_base;
 
 static void guest_data_dump(int tag) {
-    if (!MEM) return;
+    if (!MEM || !host_image_base) return;
     const uint8_t *img = MEM + host_image_base;
     uint32_t pe; memcpy(&pe, img + 0x3c, 4);
     uint16_t nsec, optsz;
@@ -248,7 +248,7 @@ int fnv_menu_depth(void) {
         const char *e = getenv("FNV_MENU_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_MENU_FLAG_DEFAULT;
     }
-    if (!MEM || !addr) return -1;
+    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint32_t v;
     memcpy(&v, MEM + host_image_base + (addr - 0x400000u), 4);
     // A plausible depth is a small count. Anything else means the address is wrong for this
@@ -289,7 +289,7 @@ int fnv_journal_open(void) {
         const char *e = getenv("FNV_JOURNAL_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_JOURNAL_FLAG_DEFAULT;
     }
-    if (!MEM || !addr) return -1;
+    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint32_t v;
     memcpy(&v, MEM + host_image_base + (addr - 0x400000u), 4);
     return (int)(v & 1u);
@@ -312,7 +312,7 @@ int fnv_weapon_drawn(void) {
         const char *e = getenv("FNV_WEAPON_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_WEAPON_FLAG_DEFAULT;
     }
-    if (!MEM || !addr) return -1;
+    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint8_t v = MEM[host_image_base + (addr - 0x400000u)];
     return v <= 1u ? (int)(v == 0) : -1;
 }
@@ -340,7 +340,7 @@ int fnv_dialogue_open(void) {
         const char *e = getenv("FNV_DIALOGUE_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_DIALOGUE_FLAG_DEFAULT;
     }
-    if (!MEM || !addr) return -1;
+    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint8_t v = MEM[host_image_base + (addr - 0x400000u)];
     return v <= 1u ? (int)v : -1;
 }
@@ -466,7 +466,7 @@ int fnv_world_loaded(void) {
         cfg.up_draws = env_u32("FNV_WORLD_DRAWS_UP", cfg.up_draws);
         cfg.down_draws = env_u32("FNV_WORLD_DRAWS_DOWN", cfg.down_draws);
     }
-    if (!MEM || !addr) return -1;
+    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint32_t v;
     memcpy(&v, MEM + host_image_base + (addr - 0x400000u), 4);
     int depth = fnv_menu_depth();
@@ -582,7 +582,7 @@ static void menu_probe_tick(uint64_t frame) {
             for (int i = 0; i < probe_n; i++) probe_prev[i] = 0xDEADBEEFu;
         }
     }
-    if (!probe_n || !MEM) return;
+    if (!probe_n || !MEM || !host_image_base) return;
     int changed = 0;
     for (int i = 0; i < probe_n; i++) {
         uint32_t v = guest_u32(probe_addr[i]);

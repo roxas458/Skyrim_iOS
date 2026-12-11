@@ -8,7 +8,7 @@ Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scra
 
 **Skyrim_iOS is based on the source code of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios).** The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
 
-**Development status: 0.1.0 — Project Foundation.** The app package and launcher branding are updated in source; native builds and device validation are pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
+**Development status: 0.1.1 — Native Build & Runtime Stabilization.** Added isolated synthetic-probe diagnostics, guards for unloaded guest images, and native host compilation checks; device validation remains pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
 
 ## Technical overview
 
