@@ -10,7 +10,7 @@ class IdentityTests(unittest.TestCase):
     def test_game(self):
         self.assertEqual(app_identity("game"), {
             "name": "Skyrim_iOS", "bundle_id": "dev.fnvshim.game",
-            "version": "0.2.0",
+            "version": "0.2.1",
         })
 
     def test_probe(self):

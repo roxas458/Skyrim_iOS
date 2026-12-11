@@ -17,8 +17,8 @@ BOOL FNVShaderPrewarmIsReady(NSURL * _Nullable gameRoot);
 // YES if Metal is available, shader data exists, and one-time precompilation has not completed yet.
 BOOL FNVShaderPrewarmNeedsRun(NSURL * _Nullable gameRoot);
 
-// Translates and compiles unique DX9 shaders into Metal's on-disk source cache across 4 worker
-// threads. Returns YES on full completion; returns NO without marking complete if cancelled or errored.
+// Translates and compiles unique DX9 shaders into Metal's on-disk source cache across 1–4 worker
+// threads, selected from the launch-time CPU and thermal state. Returns YES on full completion; returns NO without marking complete if cancelled or errored.
 BOOL FNVShaderPrewarmRun(NSURL *gameRoot,
                          volatile int * _Nullable cancelFlag,
                          FNVShaderPrewarmProgress _Nullable progress,

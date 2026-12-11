@@ -275,7 +275,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 
 - (void)dealloc {
     _astcCancelFlag = 1;
-    _shaderCancelFlag = 1;
+    __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self stopQRPolling];
     [_downloader cancel];
@@ -579,7 +579,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [super viewWillDisappear:animated];
     if (self.isMovingFromParentViewController || self.isBeingDismissed) {
         _astcCancelFlag = 1;
-        _shaderCancelFlag = 1;
+        __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
         UIApplication.sharedApplication.idleTimerDisabled = NO;
         [self clearSensitiveInputs];
         [self stopQRPolling];
@@ -1173,7 +1173,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
         UIApplication.sharedApplication.idleTimerDisabled = NO;
         [self maybeStartShaderOptimization];
     } else if (self.shaderBuilding) {
-        _shaderCancelFlag = 1;
+        __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
         self.shaderSkipped = YES;
         self.shaderBuilding = NO;
         UIApplication.sharedApplication.idleTimerDisabled = NO;
@@ -1233,7 +1233,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 
 - (void)startShaderOptimization {
     if (self.shaderBuilding) return;
-    _shaderCancelFlag = 0;
+    __atomic_store_n(&_shaderCancelFlag, 0, __ATOMIC_RELAXED);
     self.shaderBuilding = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.astcTitleLabel.text = @"Optimizing Shaders";
@@ -1272,7 +1272,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
             UIApplication.sharedApplication.idleTimerDisabled = NO;
             if (!ok) {
                 s.shaderSkipped = YES;
-                if (err && !s->_shaderCancelFlag) {
+                if (err && !__atomic_load_n(&s->_shaderCancelFlag, __ATOMIC_RELAXED)) {
                     NSLog(@"[launcher] Shader prewarm skipped: %@", err.localizedDescription);
                 }
             }

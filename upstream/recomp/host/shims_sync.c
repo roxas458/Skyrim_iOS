@@ -12,6 +12,7 @@
 #include <TargetConditionals.h>
 #endif
 #include "shims.h"
+#include "critical_section_cache.h"
 
 // ---- handle table ----------------------------------------------------------------------------
 #define MAXH 65536
@@ -515,24 +516,7 @@ SHIM(WaitForMultipleObjects) {
 }
 
 // ---- critical sections: guest address -> host recursive mutex ---------------------------------
-#define CS_BUCKETS 4096
-typedef struct CSNode { uint32_t addr; pthread_mutex_t m; struct CSNode *next; } CSNode;
-static CSNode *cs_tab[CS_BUCKETS];
-static pthread_mutex_t cs_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *cs_get(uint32_t a) {
-    uint32_t b = (a >> 3) % CS_BUCKETS;
-    pthread_mutex_lock(&cs_lock);
-    CSNode *n = cs_tab[b];
-    while (n && n->addr != a) n = n->next;
-    if (!n) {
-        n = calloc(1, sizeof *n); n->addr = a;
-        pthread_mutexattr_t at; pthread_mutexattr_init(&at); pthread_mutexattr_settype(&at, PTHREAD_MUTEX_RECURSIVE);
-        pthread_mutex_init(&n->m, &at);
-        n->next = cs_tab[b]; cs_tab[b] = n;
-    }
-    pthread_mutex_unlock(&cs_lock);
-    return &n->m;
-}
+static pthread_mutex_t *cs_get(uint32_t a) { return skyrim_cs_get(a); }
 SHIM(InitializeCriticalSection) { memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 0, 1); }
 SHIM(InitializeCriticalSectionAndSpinCount) { memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 1, 2); }
 SHIM(DeleteCriticalSection) { RET(c, 0, 1); }

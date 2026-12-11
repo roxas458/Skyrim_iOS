@@ -24,6 +24,13 @@ jobs:
       - run: python3 tests/app_identity_test.py
       - run: python3 tests/probe_runtime_test.py
       - run: cc -std=c11 -Wall -Wextra -Werror -I upstream/recomp/host tests/sampler_key_test.c -o /tmp/skyrim-sampler-test && /tmp/skyrim-sampler-test
+      - name: CPU and worker policy regressions
+        run: |
+          set -eu
+          cc -std=gnu11 -Wall -Wextra -Werror -pthread -I upstream/recomp/host tests/critical_section_cache_test.c -o /tmp/skyrim-cs-test
+          /tmp/skyrim-cs-test
+          cc -std=c11 -Wall -Wextra -Werror -I upstream/recomp/host tests/prewarm_policy_test.c -o /tmp/skyrim-prewarm-test
+          /tmp/skyrim-prewarm-test
       - run: python3 tools/build_ios.py probe
       - run: python3 tools/verify_ipa.py build/FNVShimProbe.ipa --target probe --receipt build/probe-validation.json
       - name: Check device platform and UIKit linkage

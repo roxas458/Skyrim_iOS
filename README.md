@@ -8,7 +8,7 @@ Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scra
 
 **Skyrim_iOS is based on the source code of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios).** The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
 
-**Development status: 0.2.0 — Engine & Performance Overhaul.** The renderer now canonicalizes sampler state and bounds its retained sampler cache. Normal game builds omit per-function trace writes; diagnostics can be enabled explicitly. Object-cache handling is improved. Device benchmarks remain pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
+**Development status: 0.2.1 — Advanced CPU & Multithreading Optimization.** Critical-section lookups now use a per-thread cache, and shader prewarming has a dedicated queue lock and a conservative thermal-aware launch worker limit. The renderer now canonicalizes sampler state and bounds its retained sampler cache. Normal game builds omit per-function trace writes; diagnostics can be enabled explicitly. Object-cache handling is improved. Device benchmarks remain pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
 
 ## Technical overview
 

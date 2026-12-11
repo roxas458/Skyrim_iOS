@@ -6,6 +6,7 @@
 #include <time.h>
 #include <zlib.h>
 #include "sm2msl.h"
+#include "prewarm_policy.h"
 
 static NSString *const kPrewarmErrorDomain = @"dev.fnvshim.shader.prewarm";
 static const NSInteger kPrewarmSchemaVersion = 1;
@@ -313,11 +314,11 @@ BOOL FNVShaderPrewarmRun(NSURL *gameRoot,
     NSMutableArray<NSData *> *lightingShaders = [NSMutableArray array];
 
     for (NSURL *u in bsas) {
-        if (cancelFlag && *cancelFlag) return NO;
+        if (cancelFlag && __atomic_load_n(cancelFlag, __ATOMIC_RELAXED)) return NO;
         ScanBSAShaders(u, seenSHA1, coreShaders, lightingShaders);
     }
     for (NSURL *u in fxps) {
-        if (cancelFlag && *cancelFlag) return NO;
+        if (cancelFlag && __atomic_load_n(cancelFlag, __ATOMIC_RELAXED)) return NO;
         NSData *d = [NSData dataWithContentsOfURL:u options:NSDataReadingMappedIfSafe error:NULL];
         if (d.length >= 16) {
             BOOL isLighting = [u.path.lowercaseString containsString:@"lighting"];
@@ -345,7 +346,12 @@ BOOL FNVShaderPrewarmRun(NSURL *gameRoot,
 
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    dispatch_semaphore_t sem = dispatch_semaphore_create(4);
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    unsigned workers = skyrim_prewarm_workers((unsigned)process.activeProcessorCount,
+                                               (int)process.thermalState,
+                                               process.lowPowerModeEnabled);
+    dispatch_semaphore_t sem = dispatch_semaphore_create(workers);
+    fprintf(stderr, "[metal] launcher shader workers=%u\n", workers);
     dispatch_group_t grp = dispatch_group_create();
     __block uint32_t doneCnt = 0;
     __block uint32_t compiledCnt = 0;
@@ -354,16 +360,16 @@ BOOL FNVShaderPrewarmRun(NSURL *gameRoot,
     if (progress) progress(0, total, 0, @"Precompiling shaders for smooth gameplay...");
 
     for (NSUInteger i = 0; i < total; i++) {
-        if (cancelFlag && *cancelFlag) break;
+        if (cancelFlag && __atomic_load_n(cancelFlag, __ATOMIC_RELAXED)) break;
         dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-        if (cancelFlag && *cancelFlag) {
+        if (cancelFlag && __atomic_load_n(cancelFlag, __ATOMIC_RELAXED)) {
             dispatch_semaphore_signal(sem);
             break;
         }
         NSData *blob = shadersSnapshot[i];
         dispatch_group_async(grp, q, ^{
             @autoreleasepool {
-                if (!(cancelFlag && *cancelFlag)) {
+                if (!(cancelFlag && __atomic_load_n(cancelFlag, __ATOMIC_RELAXED))) {
                     SMInfo info;
                     char errBuf[256];
                     const uint32_t *tok = (const uint32_t *)blob.bytes;
@@ -392,7 +398,7 @@ BOOL FNVShaderPrewarmRun(NSURL *gameRoot,
     }
 
     dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);
-    if (cancelFlag && *cancelFlag) {
+    if (cancelFlag && __atomic_load_n(cancelFlag, __ATOMIC_RELAXED)) {
         if (error) {
             *error = [NSError errorWithDomain:kPrewarmErrorDomain code:4
                                      userInfo:@{NSLocalizedDescriptionKey: @"Shader precompilation skipped"}];

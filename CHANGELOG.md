@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 — Advanced CPU & Multithreading Optimization
+
+- Added a thread-local cache for process-lifetime guest critical-section mutex mappings. Cache misses use the same canonical locked table; recursive mutex semantics are unchanged.
+- Reduced shader prewarm queue overhead with batched FIFO compaction and a dedicated queue mutex.
+- Bounded renderer prewarm worker overrides to four; selected one to four launcher workers using CPU count, thermal state and Low Power Mode at startup.
+- Made shader cancellation accesses atomic in the launcher and shader workers.
+- Added real pthread contention, recursive-lock and cache-collision regressions plus worker-policy tests.
+
+No measured game FPS, CPU time or thermal improvement is claimed yet. Device benchmarking is still required.
+
+
 ## 0.2.0 — Engine & Performance Overhaul
 
 - Build fix: use a validated NSString for compiler metadata and a typed boolean for trace logging, in both UI and headless startup.

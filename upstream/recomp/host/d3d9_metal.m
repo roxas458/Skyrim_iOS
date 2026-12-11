@@ -1313,27 +1313,44 @@ static uint32_t pipe_count;
 // Boot shader prewarm runs on a bounded number of worker threads so queued boot shaders cannot
 // saturate GCD's global pool and starve AVFoundation's video decoder.
 typedef void (^CompileJob)(void);
-static NSMutableArray<CompileJob> *warm_jobs;
+static NSMutableArray *warm_jobs;
+static NSUInteger warm_head;
+static pthread_mutex_t warm_lock = PTHREAD_MUTEX_INITIALIZER;
 static int warm_pumps, warm_pump_max = 2;
 
 static void warm_pump(void) {
     for (;;) {
         CompileJob job = nil;
-        pthread_mutex_lock(&pipe_lock);
-        if (warm_jobs.count) { job = warm_jobs[0]; [warm_jobs removeObjectAtIndex:0]; }
-        else { warm_pumps--; pthread_mutex_unlock(&pipe_lock); return; }
-        pthread_mutex_unlock(&pipe_lock);
+        pthread_mutex_lock(&warm_lock);
+        if (warm_head < warm_jobs.count) {
+            job = warm_jobs[warm_head];
+            // Release the queue's reference immediately; batch compact instead
+            // of shifting every pending shader for each dequeue.
+            warm_jobs[warm_head++] = NSNull.null;
+            if (warm_head == warm_jobs.count) {
+                [warm_jobs removeAllObjects];
+                warm_head = 0;
+            } else if (warm_head >= 256 && warm_head >= warm_jobs.count / 2) {
+                [warm_jobs removeObjectsInRange:NSMakeRange(0, warm_head)];
+                warm_head = 0;
+            }
+        } else {
+            warm_pumps--;
+            pthread_mutex_unlock(&warm_lock);
+            return;
+        }
+        pthread_mutex_unlock(&warm_lock);
         @autoreleasepool { job(); }
     }
 }
 static void warm_post(CompileJob job) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ warm_jobs = [NSMutableArray array]; });
-    pthread_mutex_lock(&pipe_lock);
-    [warm_jobs addObject:job];
+    pthread_mutex_lock(&warm_lock);
+    [warm_jobs addObject:[job copy]];
     int start = warm_pumps < warm_pump_max;
     if (start) warm_pumps++;
-    pthread_mutex_unlock(&pipe_lock);
+    pthread_mutex_unlock(&warm_lock);
     if (start)
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ warm_pump(); });
 }
@@ -2716,7 +2733,15 @@ void d3d_backend_init(D3DState *s) {
         copts.mathMode = MTLMathModeSafe;
     }
 
-    { const char *w = getenv("FNV_PREWARM_JOBS"); if (w && atoi(w) > 0) warm_pump_max = atoi(w); }
+    {
+        const char *w = getenv("FNV_PREWARM_JOBS");
+        char *end = NULL;
+        long requested = w ? strtol(w, &end, 10) : 0;
+        pthread_mutex_lock(&warm_lock);
+        if (w && end != w && !*end && requested > 0)
+            warm_pump_max = (int)(requested > 4 ? 4 : requested);
+        pthread_mutex_unlock(&warm_lock);
+    }
     trace_shaders = getenv("FNV_TRACE_SHADERS") != NULL;
     fprintf(stderr, "[metal] pipelines built synchronously on the frame's thread\n");
     if (bin_write_archive || bin_read_archives.count)
