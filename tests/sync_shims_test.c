@@ -32,6 +32,8 @@ void host_thread_init(CPU *c,uint32_t size){
     SETREG(c,R_ESP,base+0x2000);SETREG(c,272,base+0x3000);
 }
 void rt_calltrace_dump(void){}
+// This fixture has no guest executable. An unexpected APC must fail, not disappear.
+void rt_call(CPU *c,uint32_t addr){(void)c;fprintf(stderr,"unexpected guest APC %#x\n",addr);abort();}
 int host_run_guest(CPU *c,uint32_t entry){
     __atomic_fetch_add(&entries,1,__ATOMIC_RELAXED);
     if(entry==2){uint32_t sp=REG(c,R_ESP);P32(sp+4,55);for(int i=0;i<sync_shims.count;i++)if(!strcmp(sync_shims.list[i].name,"ExitThread"))sync_shims.list[i].fn(c);abort();}
