@@ -629,6 +629,14 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
 
     CHECK(FNVLauncherInspectGameRoot(gameRoot, @"00000000", NULL) == FNVLauncherGameStateHashMismatch, "wrong hash not HashMismatch");
     CHECK(FNVLauncherInspectGameRoot(gameRoot, goodSHA, NULL) == FNVLauncherGameStateReady, "good exe not Ready");
+    NSURL *esm = [dataDir URLByAppendingPathComponent:@"Skyrim.esm"];
+    [[NSData data] writeToURL:esm atomically:YES];
+    CHECK(FNVLauncherInspectGameRoot(gameRoot,goodSHA,NULL)==FNVLauncherGameStateMissingGame, "empty ESM accepted");
+    [fm removeItemAtURL:esm error:NULL];
+    [fm createDirectoryAtURL:esm withIntermediateDirectories:YES attributes:nil error:NULL];
+    CHECK(FNVLauncherInspectGameRoot(gameRoot,goodSHA,NULL)==FNVLauncherGameStateMissingGame, "ESM directory accepted");
+    [fm removeItemAtURL:esm error:NULL];
+    [[@"ESM" dataUsingEncoding:NSUTF8StringEncoding] writeToURL:esm atomically:YES];
 
     __block BOOL prepared = NO;
     __block BOOL played = NO;
@@ -646,13 +654,18 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
     CHECK(!readyVC.playButton.hidden && !readyVC.graphicsButton.hidden && !readyVC.modsButton.hidden, "readyVC menu buttons hidden");
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    [readyVC setValue:@YES forKey:@"astcBuilding"];
+    [readyVC performSelector:NSSelectorFromString(@"skipAstcTapped")];
+    [readyVC performSelector:NSSelectorFromString(@"playTapped")];
+    CHECK(!played && [[readyVC valueForKey:@"astcBuilding"] boolValue], "Play raced cache cancellation");
+    [readyVC setValue:@NO forKey:@"astcBuilding"];
     [readyVC performSelector:NSSelectorFromString(@"playTapped")];
 #pragma clang diagnostic pop
     CHECK(played, "playTapped did not invoke playCallback");
     UIScrollView *menu=[readyVC valueForKey:@"readyMenuScroll"];
     UIButton *support=[readyVC valueForKey:@"supportButton"];
     CHECK(menu && !menu.hidden && support && !support.hidden, "ready menu/support unavailable");
-    for(NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(852,393)],[NSValue valueWithCGSize:CGSizeMake(1194,834)]]){
+    for(NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(844,390)],[NSValue valueWithCGSize:CGSizeMake(852,393)],[NSValue valueWithCGSize:CGSizeMake(1194,834)]]){
         CGSize b=size.CGSizeValue;
         readyVC.view.frame=(CGRect){CGPointZero,b};
         [readyVC.view setNeedsLayout];[readyVC.view layoutIfNeeded];

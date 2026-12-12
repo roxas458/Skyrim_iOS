@@ -6,7 +6,7 @@
 
 #define WEAK __attribute__((weak))
 WEAK void host_pump_events(void) {}
-WEAK void d3d_backend_init(D3DState *s) { fprintf(stderr, "[d3d9] null backend (headless): %ux%u\n", s->width, s->height); }
+WEAK int d3d_backend_init(D3DState *s) { fprintf(stderr, "[d3d9] null backend (headless): %ux%u\n", s->width, s->height); return 1; }
 WEAK void d3d_backend_resize(D3DState *s) { (void)s; }
 WEAK void d3d_backend_created(uint32_t o) { (void)o; }
 WEAK void d3d_backend_dirty(uint32_t o) { (void)o; }

@@ -1,8 +1,28 @@
 #include "metal_resource_keys.h"
+#include "metal_geometry.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 int main(void) {
+    uint32_t n=0, list[9];
+    assert(skyrim_primitive_elements(6,3,&n) && n==5);
+    assert(!skyrim_primitive_elements(4,UINT32_MAX,&n));
+    assert(!skyrim_primitive_elements(6,UINT32_MAX/12+1,&n));
+    assert(!skyrim_primitive_elements(5,UINT32_MAX,&n));
+    assert(skyrim_primitive_elements(4,2,&n) && n==6);
+    skyrim_expand_fan(list,NULL,0,3);
+    assert(!memcmp(list,(uint32_t[]){0,1,2,0,2,3,0,3,4},sizeof list));
+    uint16_t src16[]={3,4,0,2,1};
+    skyrim_expand_fan(list,(const uint8_t *)src16,2,3);
+    assert(!memcmp(list,(uint32_t[]){3,4,0,3,0,2,3,2,1},sizeof list));
+    uint32_t src32[]={70000,2,3,4,5};
+    skyrim_expand_fan(list,(const uint8_t *)src32,4,3);
+    assert(!memcmp(list,(uint32_t[]){70000,2,3,70000,3,4,70000,4,5},sizeof list));
+    assert(skyrim_guest_span(0xfffffff0,4,4) && !skyrim_guest_span(0xfffffff1,4,4));
+    assert(!skyrim_guest_span(42,UINT32_MAX,4));
+    assert(skyrim_index_span(12,1,5,2) && !skyrim_index_span(12,1,6,2));
+    assert(!skyrim_index_span(12,UINT32_MAX,2,4));
+    puts("PASS: Metal fan expansion, guest upload and index ranges");
     uint32_t off=123;
     assert(skyrim_upload_offset(1,32,1024,&off)&&off==256);
     assert(skyrim_upload_offset(768,256,1024,&off)&&off==768);

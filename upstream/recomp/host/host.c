@@ -12,7 +12,9 @@
 #include <unistd.h>
 #include "FNVGuestMemory.h"
 #include <pthread.h>
+#ifdef __APPLE__
 #include <pthread/qos.h>
+#endif
 #include "../rt.h"
 #include "host.h"
 int host_run_guest(CPU *c, uint32_t entry);
@@ -57,33 +59,51 @@ static const char *trap_name(int code) {
 }
 
 static uint32_t rd32(uint32_t a) { uint32_t v; memcpy(&v, MEM + a, 4); return v; }
-static uint16_t rd16(uint32_t a) { uint16_t v; memcpy(&v, MEM + a, 2); return v; }
 
 // ---- imports ---------------------------------------------------------------------------------
 HostImport host_imports[MAX_IMPORTS];
 int host_import_count;
 void host_sync_boundary(CPU *c);
 
-static void bind_imports(uint32_t base) {
-    uint32_t pe = base + rd32(base + 0x3C);
-    uint32_t imp = rd32(pe + 24 + 96 + 8);
-    if (!imp) return;
-    for (uint32_t d = base + imp; rd32(d + 12); d += 20) {
-        const char *dll = (const char *)MEM + base + rd32(d + 12);
-        uint32_t ilt = rd32(d) ? base + rd32(d) : base + rd32(d + 16);
-        uint32_t iat = base + rd32(d + 16);
-        for (; rd32(ilt); ilt += 4, iat += 4) {
-            uint32_t e = rd32(ilt);
+// Keep all RVA arithmetic inside the validated, mapped image.
+static uint32_t image_size, import_rva;
+static int image_span(uint32_t offset, uint32_t bytes) {
+    return offset <= image_size && bytes <= image_size - offset;
+}
+static const char *image_string(uint32_t base, uint32_t offset) {
+    if (!image_span(offset, 1)) return NULL;
+    const char *s = (const char *)MEM + base + offset;
+    return memchr(s, 0, image_size - offset) ? s : NULL;
+}
+static int bind_imports(uint32_t base) {
+    if (!import_rva) return 1;
+    for (uint32_t d = import_rva; image_span(d, 20); d += 20) {
+        uint32_t name = rd32(base + d + 12);
+        if (!name) return 1;
+        const char *dll = image_string(base, name);
+        uint32_t ilt = rd32(base + d), iat = rd32(base + d + 16);
+        if (!dll || !iat) return 0;
+        if (!ilt) ilt = iat;
+        for (;; ilt += 4, iat += 4) {
+            if (!image_span(ilt, 4) || !image_span(iat, 4)) return 0;
+            uint32_t e = rd32(base + ilt);
+            if (!e) break;
+            if (host_import_count >= MAX_IMPORTS) return 0;
             HostImport *hi = &host_imports[host_import_count];
             snprintf(hi->dll, sizeof hi->dll, "%s", dll);
             if (e & 0x80000000u) snprintf(hi->name, sizeof hi->name, "#%u", e & 0xFFFF);
-            else snprintf(hi->name, sizeof hi->name, "%s", (const char *)MEM + base + e + 2);
+            else {
+                const char *symbol = image_string(base, e + 2);
+                if (!symbol) return 0;
+                snprintf(hi->name, sizeof hi->name, "%s", symbol);
+            }
             hi->fn = host_find_shim(hi->dll, hi->name);
             uint32_t thunk = IMPORT_THUNK_BASE + 4 * host_import_count;
-            memcpy(MEM + iat, &thunk, 4);
+            memcpy(MEM + base + iat, &thunk, 4);
             host_import_count++;
         }
     }
+    return 0;
 }
 
 // The translator emitted a native atomic in place of the call at each of these IAT slots
@@ -93,19 +113,22 @@ static void bind_imports(uint32_t base) {
 // the run rather than warning.
 extern const RtILSite rt_il_sites[] __attribute__((weak));
 extern const int rt_il_site_count __attribute__((weak));
-static void verify_il_sites(void) {
-    if (!rt_il_sites) return;             // a build whose generated code predates the table
+static int verify_il_sites(void) {
+    if (!rt_il_sites) return 1;             // a build whose generated code predates the table
+    if (!&rt_il_site_count) return 0;
     for (int k = 0; k < rt_il_site_count; k++) {
+        if (rt_il_sites[k].slot < host_image_base || !image_span(rt_il_sites[k].slot - host_image_base, 4)) return 0;
         uint32_t thunk = rd32(rt_il_sites[k].slot);
         int i = (int)((thunk - IMPORT_THUNK_BASE) / 4);
         const char *found = thunk >= IMPORT_THUNK_BASE && i < host_import_count ? host_imports[i].name : "nothing";
         if (strcmp(found, rt_il_sites[k].name)) {
             fprintf(stderr, "[host] IAT %#x holds %s, but the translator inlined %s there\n",
                     rt_il_sites[k].slot, found, rt_il_sites[k].name);
-            exit(1);
+            return 0;
         }
     }
     fprintf(stderr, "[host] %d interlocked import(s) inlined as native atomics\n", rt_il_site_count);
+    return 1;
 }
 
 // called by rt_call for addresses in the thunk range
@@ -171,44 +194,83 @@ void rt_import_call(CPU *c, uint32_t addr) {
 }
 
 // ---- loader ----------------------------------------------------------------------------------
-static uint32_t load_pe(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (!f) { perror(path); exit(1); }
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint8_t *d = malloc(n);
-    if (fread(d, 1, n, f) != (size_t)n) { perror("read"); exit(1); }
-    fclose(f);
-    uint32_t pe; memcpy(&pe, d + 0x3C, 4);
-    uint32_t base, soh, ep; uint16_t nsec, osz;
-    memcpy(&nsec, d + pe + 6, 2); memcpy(&osz, d + pe + 20, 2);
-    memcpy(&ep, d + pe + 24 + 16, 4); memcpy(&base, d + pe + 24 + 28, 4); memcpy(&soh, d + pe + 24 + 60, 4);
+static uint32_t map_pe(const uint8_t *d, size_t n) {
+    // The guest heap starts at 0x40000000. Reject incomplete images before
+    // publishing the entry point, even when the file changed after preflight.
+    if (n < 64 || memcmp(d, "MZ", 2)) return 0;
+    uint32_t pe;
+    memcpy(&pe, d + 0x3C, 4);
+    if (pe > n - 24 || memcmp(d + pe, "PE\0\0", 4)) return 0;
+    uint16_t machine, nsec, osz, magic;
+    memcpy(&machine, d + pe + 4, 2);
+    memcpy(&nsec, d + pe + 6, 2);
+    memcpy(&osz, d + pe + 20, 2);
+    size_t sections = (size_t)pe + 24 + osz;
+    if (machine != 0x14c || osz < 96 || !nsec || sections + 40u * nsec > n) return 0;
+    const uint8_t *opt = d + pe + 24;
+    memcpy(&magic, opt, 2);
+    if (magic != 0x10b) return 0;
+    uint32_t base, soh, ep, directories, tls_rva = 0;
+    memcpy(&ep, opt + 16, 4); memcpy(&base, opt + 28, 4);
+    memcpy(&image_size, opt + 56, 4); memcpy(&soh, opt + 60, 4);
+    memcpy(&directories, opt + 92, 4);
+    if (!base || (uint64_t)base + image_size > 0x40000000ull ||
+        !ep || ep >= image_size || soh > n || soh > image_size ||
+        soh < sections + 40u * nsec || directories > (osz - 96u) / 8u) return 0;
+    import_rva = 0;
+    if (directories > 1) memcpy(&import_rva, opt + 96 + 8, 4);
+    if (directories > 9) memcpy(&tls_rva, opt + 96 + 9 * 8, 4);
     memcpy(MEM + base, d, soh);
     for (int i = 0; i < nsec; i++) {
-        uint8_t *s = d + pe + 24 + osz + 40 * i;
+        const uint8_t *s = d + sections + 40 * i;
         uint32_t vs, va, rs, rp;
-        memcpy(&vs, s + 8, 4); memcpy(&va, s + 12, 4); memcpy(&rs, s + 16, 4); memcpy(&rp, s + 20, 4);
+        memcpy(&vs, s + 8, 4); memcpy(&va, s + 12, 4);
+        memcpy(&rs, s + 16, 4); memcpy(&rp, s + 20, 4);
         uint32_t take = rs < vs || !vs ? rs : vs;
-        memcpy(MEM + base + va, d + rp, take);
+        if (!image_span(va, vs ? vs : rs) || (rs && (rp > n || rs > n - rp))) return 0;
+        if (take) memcpy(MEM + base + va, d + rp, take);
     }
-    // static TLS (__declspec(thread)): snapshot the template; host_thread_init gives every thread its
-    // own copy in TLS array[index], as the Windows loader does
-    uint32_t tls_rva; memcpy(&tls_rva, d + pe + 24 + 96 + 9 * 8, 4);
     if (tls_rva) {
-        uint32_t td[5]; memcpy(td, MEM + base + tls_rva, sizeof td);   // start, end, &index, &callbacks, zerofill
-        host_tls_template_size = td[1] - td[0];
-        host_tls_block_size = host_tls_template_size + td[4];
-        host_tls_template = malloc(host_tls_template_size + 1);
-        memcpy(host_tls_template, MEM + td[0], host_tls_template_size);
-        P32(td[2], 0);                                                    // our module's TLS index
+        if (!image_span(tls_rva, 24)) return 0;
+        uint32_t td[5]; memcpy(td, MEM + base + tls_rva, sizeof td);
+        if (td[1] < td[0] || (td[1] != td[0] &&
+            (td[0] < base || !image_span(td[0] - base, td[1] - td[0]))) ||
+            td[2] < base || !image_span(td[2] - base, 4) ||
+            (td[3] && (td[3] < base || !image_span(td[3] - base, 4)))) return 0;
+        uint32_t length = td[1] - td[0];
+        if ((uint64_t)length + td[4] > image_size) return 0;
+        uint8_t *snapshot = malloc((size_t)length + 1);
+        if (!snapshot) return 0;
+        if (length) memcpy(snapshot, MEM + td[0], length);
+        host_tls_template = snapshot;
+        host_tls_template_size = length;
+        host_tls_block_size = length + td[4];
+        P32(td[2], 0);
         uint32_t cb = td[3] ? G32(td[3]) : 0;
-        fprintf(stderr, "[host] static TLS: %u-byte template + %u zero-fill%s\n", host_tls_template_size, td[4],
+        fprintf(stderr, "[host] static TLS: %u-byte template + %u zero-fill%s\n", length, td[4],
                 cb ? " (TLS callbacks present: NOT run)" : "");
     }
-    free(d);
     host_image_base = base;
     return base + ep;
+}
+
+static uint32_t load_pe(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "[loader] Cannot open the game executable.\n"); return 0; }
+    long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (n <= 0 || n > UINT32_MAX || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        fprintf(stderr, "[loader] Cannot determine executable size.\n");
+        return 0;
+    }
+    uint8_t *d = malloc((size_t)n);
+    int complete = d && fread(d, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    uint32_t entry = complete ? map_pe(d, (size_t)n) : 0;
+    free(d);
+    if (!entry) fprintf(stderr, "[loader] %s\n", complete ? "Invalid or incomplete 32-bit image." :
+                                             "Cannot read the full executable into memory.");
+    return entry;
 }
 
 uint32_t host_image_base;
@@ -263,11 +325,21 @@ int fnv_run_game(int argc, char **argv) {
     MEM = p;
     // the game's main thread runs the frame: keep it on performance cores ahead of the game's workers
     // (a CLI process otherwise starts at default QoS and can land on efficiency cores)
+#ifdef __APPLE__
     if (!getenv("FNV_NO_QOS")) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     host_init_args(argc - 1, argv + 1);
     uint32_t entry = load_pe(argv[1]);
-    bind_imports(host_image_base);
-    verify_il_sites();
+    if (!entry || !bind_imports(host_image_base) || !verify_il_sites()) {
+        if (entry) fprintf(stderr, "[loader] Import table is incomplete or does not match the translation.\n");
+        free(host_tls_template);
+        host_tls_template = NULL;
+        host_tls_template_size = host_tls_block_size = host_image_base = 0;
+        host_import_count = 0;
+        munmap(MEM, (size_t)1 << 32);
+        MEM = NULL;
+        return 1;
+    }
     fprintf(stderr, "[host] image @%#x, entry %#x, %d imports (%d shimmed)\n", host_image_base, entry,
             host_import_count, host_shimmed_count());
 

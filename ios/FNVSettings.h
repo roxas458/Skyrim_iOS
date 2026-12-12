@@ -40,13 +40,8 @@ extern NSNotificationName const FNVSettingsDidChangeNotification;
 // When the on-screen controls are drawn and accept touches.
 //
 // "Never" is for playing with a physical gamepad. "Automatic" means "unless one is connected".
-// The GameController wiring that would tell us does not exist yet (fnv_pad_physical_state has
-// no caller on iOS, so fnv_pad_connected() is always 0), which makes Automatic behave exactly
-// like Always today. That is the correct degradation, not a stub: the day something calls
-// fnv_pad_physical_state, Automatic starts hiding the controls with no change here other than
-// flipping FNVSettingsControllerDetectionWired, which only changes what the UI says.
 typedef NS_ENUM(NSInteger, FNVControlsVisibility) {
-    FNVControlsAutomatic = 0,   // the default: right for both cases once detection lands
+    FNVControlsAutomatic = 0,   // show touch controls without an extended gamepad
     FNVControlsAlways    = 1,
     FNVControlsNever     = 2,
 };
@@ -58,9 +53,6 @@ typedef NS_ENUM(NSInteger, FNVSteamCloudSyncLimit) {
     FNVSteamCloudLimit10  = 10,
 };
 
-// True once something feeds fnv_pad_physical_state. Only the wording of the Automatic note
-// depends on it; the behaviour follows fnv_pad_connected() either way.
-extern const BOOL FNVSettingsControllerDetectionWired;
 
 @class FNVGameGraphics;
 

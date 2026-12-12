@@ -121,6 +121,11 @@ void fnv_pad_snapshot(FNVPadState *state) {
     for (unsigned i=0;i<16;i++)
         if ((pulses&(1u<<i)) && now>=tap_expires[i]) pulses&=(uint16_t)~(1u<<i);
     if (pulses!=pending_taps) ++packet;
+    if (look_ns && now - look_ns >= LOOK_HOLD_NS) {
+        if (look_x || look_y) ++packet;
+        look_ns = 0;
+        look_x = look_y = 0;
+    }
     out.packet = packet + physical.packet;
     out.buttons = (uint16_t)(buttons | physical.buttons | pulses);
     unsampled_buttons=0; // the current level has reached the guest
@@ -130,16 +135,21 @@ void fnv_pad_snapshot(FNVPadState *state) {
     out.right_trigger = triggers[1] > physical.right_trigger ? triggers[1] : physical.right_trigger;
     out.lx = physical.lx ? physical.lx : x;
     out.ly = physical.ly ? physical.ly : y;
-    int fresh = look_ns && (now - look_ns) < LOOK_HOLD_NS;
-    out.rx = physical.rx ? physical.rx : (fresh ? look_x : 0);
-    out.ry = physical.ry ? physical.ry : (fresh ? look_y : 0);
+    out.rx = physical.rx ? physical.rx : look_x;
+    out.ry = physical.ry ? physical.ry : look_y;
     *state = out;
     pthread_mutex_unlock(&lock);
 }
 
 void fnv_pad_reset(void) {
-    fnv_move(0, 0);
     pthread_mutex_lock(&lock);
+    if (x || y) {
+        x = y = 0; ++packet;
+        if (!analog) {
+            input_key(0x11, 0); input_key(0x1f, 0);
+            input_key(0x20, 0); input_key(0x1e, 0);
+        }
+    }
     if (buttons || pending_taps || triggers[0] || triggers[1]) {
         buttons = 0; triggers[0] = triggers[1] = 0; packet++;
     }

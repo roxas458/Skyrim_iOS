@@ -9,6 +9,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import struct
 import tempfile
 import zipfile
 from state_probes import normalize,instrument
@@ -31,9 +32,60 @@ def digest(path):
             h.update(block)
     return h.hexdigest()
 
+def check_game_inputs(args):
+    """Report independent setup errors together, before starting the compiler."""
+    errors = []
+    if not args.exe or not args.exe.is_file():
+        errors.append("missing --exe (TESV.exe used for this translation)")
+    else:
+        try:
+            skse_hooks.verify_exe(args.exe)
+        except (ValueError, IndexError, OSError, struct.error) as error:
+            errors.append(f"TESV.exe is incompatible with the required SKSE hooks ({error})")
+    generated = args.generated
+    if not generated or not generated.is_dir():
+        errors.append("missing --generated directory containing table.c, stubs.c and tu_*.c")
+    else:
+        units = sorted(generated.glob("tu_*.c"))
+        for path in [generated/"table.c", generated/"stubs.c", *units]:
+            if not path.is_file() or not path.stat().st_size:
+                errors.append(f"missing or empty translation file {path.name}")
+        if not units:
+            errors.append("no generated tu_*.c files")
+        # The default local build stores translations by executable digest.
+        # A manually supplied directory without this convention is also valid.
+        label = generated.resolve().parent.name
+        if label.startswith("translate-") and args.exe and args.exe.is_file():
+            suffix = label[len("translate-"):]
+            if len(suffix) == 12 and suffix.lower() != digest(args.exe)[:12]:
+                errors.append("generated cache directory belongs to a different executable")
+        if args.check_only and units:
+            found = set()
+            for unit in units:
+                try:
+                    _, hooks = skse_hooks.instrument(unit.read_bytes())
+                    found.update(hooks)
+                except (OSError, ValueError) as error:
+                    errors.append(f"{unit.name}: {error}")
+            missing = skse_hooks.REQUIRED_HOOKS - found
+            if missing:
+                errors.append(f"missing generated SKSE sites: {sorted(missing)}")
+            print(f"Checked {len(units)} translation units and found {len(found)} SKSE sites.")
+    codec = None
+    if not args.codec_prefix:
+        errors.append("missing --codec-prefix for Ogg/Vorbis")
+    else:
+        try:
+            codec = validate_codecs(args.codec_prefix, "catalyst" if args.catalyst else "ios")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            errors.append(f"invalid Ogg/Vorbis build: {error}")
+    return errors, codec
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('target', choices=['probe','game','host-check'])
+    p.add_argument('--check-only',action='store_true',help='validate game inputs without compiling or requiring Xcode')
     p.add_argument('--generated', type=Path, help='full-game emit.py output')
     p.add_argument('--exe', type=Path, help='exact executable used to generate these units')
     p.add_argument('--out', type=Path, default=Path('build'))
@@ -69,16 +121,18 @@ def main():
         p.error('Use --call-trace instead of --define RT_CALLTRACE')
     if args.jobs < 1:
         p.error('--jobs must be positive')
-    probes=normalize(args.state_probes)
-    hybrid=hybrid_input.normalize(args.hybrid_input,args.exe)
     matched_hybrid=set()
     matched_probes=set()
     matched_skse=set()
-    if args.target=='game' and args.exe:
-        skse_hooks.verify_exe(args.exe)
     probe = args.target == 'probe'
     host_check = args.target == 'host-check'
-    codec=validate_codecs(args.codec_prefix,'catalyst' if args.catalyst else 'ios') if args.codec_prefix else None
+    if args.check_only and args.target != 'game':
+        p.error('--check-only requires the game target')
+    if args.target == 'game':
+        errors, codec = check_game_inputs(args)
+    else:
+        errors = []
+        codec = validate_codecs(args.codec_prefix,'catalyst' if args.catalyst else 'ios') if args.codec_prefix else None
     # Skyrim keeps music and much of its voice audio in xWMA, which needs a real decoder;
     # without it those voices submit and fail, and the game plays silent.
     ffmpeg=args.ffmpeg_prefix or (ROOT/'deps/ffmpeg-ios')
@@ -87,10 +141,19 @@ def main():
         if args.target=='game': print('WARNING: no iOS FFmpeg - xWMA music and voices will be silent',flush=True)
     else:
         print(f'FFmpeg xWMA decoding enabled: {ffmpeg}',flush=True)
-    if args.target=='game' and not codec:p.error('game requires --codec-prefix for native sound decoding')
-    if args.target == 'game' and not (args.exe and args.exe.is_file() and args.generated and (args.generated/'table.c').is_file()
-                          and (args.generated/'stubs.c').is_file() and any(args.generated.glob('tu_*.c'))):
-        p.error('game requires --exe and --generated with full translated C sources')
+    if ffmpeg:
+        for relative in ('lib/libavutil.a', 'lib/libswresample.a', 'include/libavcodec/avcodec.h',
+                         'include/libavutil/channel_layout.h', 'include/libavutil/mem.h',
+                         'include/libavutil/opt.h', 'include/libswresample/swresample.h'):
+            if not (ffmpeg/relative).is_file():
+                errors.append('incomplete FFmpeg build, missing ' + relative)
+    if errors:
+        p.error("input validation failed\n  - " + "\n  - ".join(errors))
+    probes=normalize(args.state_probes)
+    hybrid=hybrid_input.normalize(args.hybrid_input,args.exe)
+    if args.check_only:
+        print("PASS: game input checks only. Compilation, linking and device startup remain untested.")
+        return
     if not shutil.which('xcrun'): p.exit(1,'Apple build required: install Xcode and select it with xcode-select.\n')
     host_sdk = 'macosx' if args.catalyst else 'iphoneos'
     sdk = subprocess.check_output(['xcrun','--sdk',host_sdk,'--show-sdk-path'],text=True).strip()
@@ -264,7 +327,7 @@ def main():
         if host_check:
             print(f'PASS: compiled {len(objects)} public game-host sources; no game inputs or package')
             return
-        frameworks=['Foundation','UIKit','Metal','MetalFX','QuartzCore','CoreGraphics','CoreImage','AVFoundation','CoreVideo','CoreMedia','ImageIO','UniformTypeIdentifiers','Security']
+        frameworks=['Foundation','UIKit','GameController','Metal','MetalFX','QuartzCore','CoreGraphics','CoreImage','AVFoundation','CoreVideo','CoreMedia','ImageIO','UniformTypeIdentifiers','Security']
         if not probe: frameworks.append('WebKit')
         libraries=[str(codec/'lib'/('lib'+n+'.a')) for n in ['vorbisfile','vorbis','ogg']] if codec else []
         if ffmpeg:libraries+=[str(ffmpeg/'lib'/('lib'+n+'.a')) for n in ['avcodec','swresample','avutil']]
@@ -307,6 +370,7 @@ def main():
                   CFBundleIdentifier=identity['bundle_id'],CFBundlePackageType='APPL',CFBundleVersion=build_number,
                   CFBundleShortVersionString=identity['bundle_version'],FNVDevelopmentVersion=identity['version'],CFBundleInfoDictionaryVersion='6.0',MinimumOSVersion='18.0',
                   CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1,2],LSRequiresIPhoneOS=True,
+                  GCSupportedGameControllers=[{'ProfileName':'ExtendedGamepad'}],
                   UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,UILaunchScreen={},
                   UISupportedInterfaceOrientations=['UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
                   # iPadOS 26+ traps apps that use the pre-scene UIApplicationDelegate lifecycle

@@ -524,14 +524,11 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
                 case FNVControlsNever:
                     return @"Hidden, and they no longer take touches: for playing with a gamepad. The Settings button still shows in menus so you can bring them back.";
                 case FNVControlsAutomatic:
-                    if (!FNVSettingsControllerDetectionWired)
-                        return @"Hides the controls while a gamepad is connected. Gamepad support is not built yet, so for now this behaves exactly like Always.";
                     return fnv_pad_connected() ? @"A gamepad is connected, so the controls are hidden."
                                                : @"No gamepad connected, so the controls are showing. They hide when one connects.";
                 }
                 return nil;
             }];
-        vis.warn = ^BOOL{ return s.controlsVisibility == FNVControlsAutomatic && !FNVSettingsControllerDetectionWired; };
 
         FNVRow *size = [self sliderTitled:@"Control size"
             min:FNVSettings.controlScaleMin max:FNVSettings.controlScaleMax step:0.05

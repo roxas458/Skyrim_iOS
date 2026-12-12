@@ -1,4 +1,6 @@
 #import <UIKit/UIKit.h>
+#import <GameController/GameController.h>
+#include <math.h>
 #import <TargetConditionals.h>
 #import "FNVSurface.h"
 #import "FNVGameplayTouchView.h"
@@ -107,6 +109,7 @@ void fnv_resize_surface(CGSize size) {
 }
 
 #ifndef FNV_PROBE
+#if TARGET_OS_MACCATALYST
 static NSString *exeHash(NSURL *url) {
     NSInputStream *stream = [NSInputStream inputStreamWithURL:url];
     CC_SHA256_CTX hash;
@@ -122,6 +125,8 @@ static NSString *exeHash(NSURL *url) {
     for (size_t i=0; i<sizeof bytes; ++i) [result appendFormat:@"%02x",bytes[i]];
     return result;
 }
+
+#endif
 
 static NSString *FNVPrefsPathForGameRoot(NSURL *root) {
     NSURL *userDir = [root URLByAppendingPathComponent:@"UserDocuments" isDirectory:YES];
@@ -257,10 +262,70 @@ static uint16_t fnv_key_button(long code) {
 @property(nonatomic,strong) NSURL *logURL;
 @property(nonatomic) CGSize nativeSize;
 @property(nonatomic) BOOL gameStarted;
+@property(nonatomic,strong) GCController *controller;
+@property(nonatomic) BOOL acceptsPad;
 @end
 @implementation App
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     return YES;
+}
+
+// Keep GameController callbacks on the main queue and publish one complete
+// XInput snapshot under the pad mutex, including when a device reconnects.
+static void publishGamepad(GCExtendedGamepad *pad) {
+    FNVPadState state = {0};
+    if (pad) {
+        state.lx = (int16_t)lround(pad.leftThumbstick.xAxis.value * 32767.0);
+        state.ly = (int16_t)lround(pad.leftThumbstick.yAxis.value * 32767.0);
+        state.rx = (int16_t)lround(pad.rightThumbstick.xAxis.value * 32767.0);
+        state.ry = (int16_t)lround(pad.rightThumbstick.yAxis.value * 32767.0);
+        state.left_trigger = (uint8_t)lround(pad.leftTrigger.value * 255.0);
+        state.right_trigger = (uint8_t)lround(pad.rightTrigger.value * 255.0);
+        if (pad.dpad.up.isPressed) state.buttons |= 0x0001;
+        if (pad.dpad.down.isPressed) state.buttons |= 0x0002;
+        if (pad.dpad.left.isPressed) state.buttons |= 0x0004;
+        if (pad.dpad.right.isPressed) state.buttons |= 0x0008;
+        if (pad.buttonMenu.isPressed) state.buttons |= 0x0010;
+        if (pad.buttonOptions.isPressed) state.buttons |= 0x0020;
+        if (pad.leftThumbstickButton.isPressed) state.buttons |= 0x0040;
+        if (pad.rightThumbstickButton.isPressed) state.buttons |= 0x0080;
+        if (pad.leftShoulder.isPressed) state.buttons |= 0x0100;
+        if (pad.rightShoulder.isPressed) state.buttons |= 0x0200;
+        if (pad.buttonA.isPressed) state.buttons |= 0x1000;
+        if (pad.buttonB.isPressed) state.buttons |= 0x2000;
+        if (pad.buttonX.isPressed) state.buttons |= 0x4000;
+        if (pad.buttonY.isPressed) state.buttons |= 0x8000;
+    }
+    fnv_pad_physical_state(&state, pad != nil);
+}
+
+- (void)updateController {
+    GCController *next = nil;
+    if (self.acceptsPad && self.gameStarted) {
+        for (GCController *candidate in GCController.controllers) {
+            if (!candidate.extendedGamepad) continue;
+            if (!next) next = candidate;
+            if (candidate == self.controller) { next = candidate; break; }
+        }
+    }
+    if (next == self.controller) return;
+    self.controller.extendedGamepad.valueChangedHandler = nil;
+    self.controller = next;
+    if (next) {
+        next.handlerQueue = dispatch_get_main_queue();
+        __weak typeof(self) weakSelf = self;
+        next.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *pad, GCControllerElement *element) {
+            (void)element;
+            App *owner = weakSelf;
+            if (owner.acceptsPad && owner.controller.extendedGamepad == pad) publishGamepad(pad);
+        };
+    }
+    publishGamepad(next.extendedGamepad);
+}
+
+- (void)controllerChanged:(NSNotification *)notification {
+    (void)notification;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self updateController]; });
 }
 
 - (void)installGameViewControllerAnimated:(BOOL)animated {
@@ -274,6 +339,10 @@ static uint16_t fnv_key_button(long code) {
     self.touch.lookChanged = ^(float x, float y){ fnv_pad_look(x,y); };
     [view addSubview:self.touch];
     vc.touch = self.touch;
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(controllerChanged:) name:GCControllerDidConnectNotification object:nil];
+    [nc addObserver:self selector:@selector(controllerChanged:) name:GCControllerDidDisconnectNotification object:nil];
+    [self updateController];
     FNVSettingsInstall(vc, self.touch);
     self.status = [UILabel new];
     self.status.numberOfLines = 0; self.status.textColor = UIColor.whiteColor;
@@ -375,29 +444,16 @@ static uint16_t fnv_key_button(long code) {
     };
 }
 
-- (void)launchGame {
-    if (self.gameStarted) return;
-    self.gameStarted = YES;
-    [self installGameViewControllerAnimated:(self.window.rootViewController != nil)];
-
+- (BOOL)startValidatedGame {
+    if (self.gameStarted) return YES;
     NSURL *root = self.gameRoot;
     NSURL *log = self.logURL;
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSURL *exe = [root URLByAppendingPathComponent:@"TESV.exe"];
-    if (![fm fileExistsAtPath:[root URLByAppendingPathComponent:@"Data/Skyrim.esm"].path] ||
-        ![fm fileExistsAtPath:exe.path]) {
-        self.status.text = @"Copy your TESV.exe and Data folder into Documents/Skyrim, then reopen.";
-        return;
-    }
     if (chdir(root.fileSystemRepresentation)) {
-        self.status.text = @"Could not open the game directory.";
-        return;
+        fprintf(stderr, "[launcher] cannot enter the game directory\n");
+        return NO;
     }
-    NSString *expected = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVExecutableSHA256"];
-    if (expected.length && ![expected isEqualToString:exeHash(exe)]) {
-        self.status.text = @"TESV.exe does not match this build. Use the executable the build was generated from.";
-        return;
-    }
+    self.gameStarted = YES;
+    [self installGameViewControllerAnimated:(self.window.rootViewController != nil)];
     setenv("SKYRIM_ROOT", root.fileSystemRepresentation, 1);
     setenv("FNV_ROOT", root.fileSystemRepresentation, 1);
     fnv_use_analog(1);
@@ -418,12 +474,18 @@ static uint16_t fnv_key_button(long code) {
             extern int fnv_run_game(int, char **);
             char *argv[] = {"skyrim-ios", "TESV.exe", NULL};
             int rc = fnv_run_game(2, argv);
-            __block NSString *failureDetail = nil;
-            if (rc) {
-                NSString *diagnostic = [NSString stringWithContentsOfURL:log encoding:NSUTF8StringEncoding error:NULL];
-                [diagnostic enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
-                    if ([line hasPrefix:@"[host] TRAP"]) failureDetail = line;
-                }];
+            // A verbose trace can be hundreds of MiB. Keep diagnostic memory bounded.
+            NSString *failureDetail = nil;
+            FILE *fp = rc ? fopen(log.fileSystemRepresentation, "rb") : NULL;
+            if (fp) {
+                if (fseeko(fp, -65536, SEEK_END) != 0) rewind(fp);
+                char line[1024];
+                while (fgets(line, sizeof line, fp)) {
+                    if (!strncmp(line, "[host] TRAP", 11) || !strncmp(line, "[loader] ", 9) ||
+                        !strncmp(line, "[metal] initialization failed", 29))
+                        failureDetail = [NSString stringWithUTF8String:line];
+                }
+                fclose(fp);
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.status.text = failureDetail ?: [NSString stringWithFormat:@"Host returned %d. See Documents/fnv.log.",rc];
@@ -432,6 +494,35 @@ static uint16_t fnv_key_button(long code) {
     }];
     thread.stackSize = 8 * 1024 * 1024;
     [thread start];
+    return YES;
+}
+
+- (void)launchGame {
+    FNVLauncherViewController *launcher = (id)self.window.rootViewController;
+    if (self.gameStarted || ![launcher isKindOfClass:FNVLauncherViewController.class] ||
+        !launcher.view.userInteractionEnabled) return;
+    launcher.view.userInteractionEnabled = NO;
+    NSURL *root = self.gameRoot;
+    NSString *expected = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVExecutableSHA256"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        FNVLauncherGameState state = FNVLauncherInspectGameRoot(root, expected, NULL);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            launcher.view.userInteractionEnabled = YES;
+            if (self.gameStarted || launcher != self.window.rootViewController) return;
+            if (state != FNVLauncherGameStateReady) {
+                [launcher refreshGameState];
+                return;
+            }
+            if (launcher.presentedViewController) return;
+            if (![self startValidatedGame]) {
+                UIAlertController *error = [UIAlertController alertControllerWithTitle:@"Could not open Skyrim"
+                    message:@"Check that the Skyrim folder is available on this device and try again."
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [error addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                [launcher presentViewController:error animated:YES completion:nil];
+            }
+        });
+    });
 }
 #endif
 
@@ -490,19 +581,12 @@ static uint16_t fnv_key_button(long code) {
 
     const char *skip = getenv("SKYRIM_SKIP_LAUNCHER");
     if (skip && strcmp(skip, "1") == 0 &&
-        FNVLauncherInspectGameRoot(root, expected, NULL) == FNVLauncherGameStateReady) {
-        [self launchGame];
+        FNVLauncherInspectGameRoot(root, expected, NULL) == FNVLauncherGameStateReady &&
+        [self startValidatedGame]) {
         return;
     }
 
     [self installSteamCloudConflictHandler];
-
-    BOOL readyAtLaunch = (FNVLauncherInspectGameRoot(root, expected, NULL) == FNVLauncherGameStateReady);
-    if (readyAtLaunch) {
-        FNVPrepareGameDirectory(root);
-    [[FNVModManager shared] applyToVFS];
-        FNVSettingsPrepareLauncher(native, FNVPrefsPathForGameRoot(root), root.path);
-    }
 
     __weak typeof(self) weakSelf = self;
     FNVLauncherViewController *launcher =
@@ -512,19 +596,21 @@ static uint16_t fnv_key_button(long code) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
         FNVPrepareGameDirectory(readyRoot);
-        [[FNVSteamCloud shared] syncNowWithCompletion:nil];
+        [[FNVModManager shared] applyToVFS];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!s.gameStarted) [[FNVSteamCloud shared] syncNowWithCompletion:nil];
+        });
         FNVSettingsPrepareLauncher(s.nativeSize, FNVPrefsPathForGameRoot(readyRoot), readyRoot.path);
     } playCallback:^{
         [weakSelf launchGame];
     }];
     self.window.rootViewController = launcher;
     [self.window makeKeyAndVisible];
-    if (readyAtLaunch) {
-        [[FNVSteamCloud shared] syncNowWithCompletion:nil];
-    }
 #endif
 }
 - (void)sceneWillResignActive:(UIScene *)scene {
+    self.acceptsPad = NO;
+    [self updateController];
     if (self.gameStarted) {
         [self.touch resetTouches];
 #ifndef FNV_PROBE
@@ -549,6 +635,8 @@ static uint16_t fnv_key_button(long code) {
     }
 }
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    self.acceptsPad = YES;
+    [self updateController];
 #ifndef FNV_PROBE
     if (self.gameStarted) fnv_media_active(1);
 #endif

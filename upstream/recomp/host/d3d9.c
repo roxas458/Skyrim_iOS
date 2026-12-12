@@ -163,14 +163,22 @@ static void surf_unpin(uint32_t s) {
 static void surf_evict_locked(uint32_t s) {
     uint32_t d = G32(OBJ_F(s, S_DATA)), n = d ? gsize(d) : 0;
     if (d && n >= 4096 && !G32(OBJ_F(s, S_LOCKS)) && !G32(OBJ_F(s, S_EVICT))) {
+        // Eviction is optional. Do not lose the old table or consume a free
+        // slot until both allocations have succeeded.
+        void *copy = malloc(n);
+        if (!copy) return;
         uint32_t e = ev_free_head;
         if (e) ev_free_head = ev_tab[e - 1].n;
         else {
-            if (ev_cap % 4096 == 0) ev_tab = realloc(ev_tab, sizeof *ev_tab * (ev_cap + 4096));
+            if (ev_cap % 4096 == 0) {
+                void *grown = realloc(ev_tab, sizeof *ev_tab * ((size_t)ev_cap + 4096));
+                if (!grown) { free(copy); return; }
+                ev_tab = grown;
+            }
             e = ++ev_cap;
         }
-        ev_tab[e - 1].p = malloc(n); ev_tab[e - 1].n = n;
-        memcpy(ev_tab[e - 1].p, MEM + d, n);
+        memcpy(copy, MEM + d, n);
+        ev_tab[e - 1].p = copy; ev_tab[e - 1].n = n;
         gfree(d); ev_bytes += n; ev_count++;
         P32(OBJ_F(s, S_DATA), 0); P32(OBJ_F(s, S_EVICT), e);
     }
@@ -364,7 +372,16 @@ static uint32_t new_buffer(uint32_t dev, int kind, uint32_t len, uint32_t usage,
     d3d_backend_created(b);
     return b;
 }
-static void Buf_Lock(CPU *c) { uint32_t b = COM_THIS(c); P32(ARG(c, 3), G32(OBJ_F(b, B_DATA)) + ARG(c, 1)); RET(c, 0, 5); }
+static void Buf_Lock(CPU *c) {
+    uint32_t b = COM_THIS(c), offset = ARG(c, 1), size = ARG(c, 2), out = ARG(c, 3);
+    uint32_t len = G32(OBJ_F(b, B_LEN));
+    if (!out || offset >= len || size > len - offset) {
+        RET(c, D3DERR_INVALIDCALL, 5);
+        return;
+    }
+    P32(out, G32(OBJ_F(b, B_DATA)) + offset);
+    RET(c, D3D_OK, 5);
+}
 static void Buf_Unlock(CPU *c) { d3d_backend_dirty(COM_THIS(c)); RET(c, 0, 1); }
 static void Buf_GetDesc(CPU *c) {
     uint32_t b = COM_THIS(c), d = ARG(c, 1);
@@ -597,14 +614,23 @@ static void Dev_GetSoftwareVertexProcessing(CPU *c) { RET(c, 0, 1); }
 static void Dev_GetNPatchMode(CPU *c) { RET(c, 0, 1); }
 static void Dev_DrawPrimitive(CPU *c) { d3d_backend_draw(&g_d3d, ARG(c, 1), ARG(c, 2), ARG(c, 3), 0, 0, 0, 0); RET(c, 0, 4); }
 static void Dev_DrawIndexedPrimitive(CPU *c) { d3d_backend_draw(&g_d3d, ARG(c, 1), ARG(c, 5), ARG(c, 6), 1, (int32_t)ARG(c, 2), ARG(c, 3), ARG(c, 4)); RET(c, 0, 7); }
-static void Dev_DrawPrimitiveUP(CPU *c) { d3d_backend_draw_up(&g_d3d, ARG(c, 1), ARG(c, 2), ARG(c, 3), ARG(c, 4), 0, 0, 0, 0); g_d3d.stream[0] = 0; RET(c, 0, 5); }
+static void Dev_DrawPrimitiveUP(CPU *c) { d3d_backend_draw_up(&g_d3d, ARG(c, 1), ARG(c, 2), ARG(c, 3), ARG(c, 4), 0, 0, 0, 0); bind_resource(&g_d3d.stream[0], 0); RET(c, 0, 5); }
 static void Dev_DrawIndexedPrimitiveUP(CPU *c) {
     d3d_backend_draw_up(&g_d3d, ARG(c, 1), ARG(c, 4), ARG(c, 7), ARG(c, 8), ARG(c, 5), ARG(c, 6), ARG(c, 2), ARG(c, 3));
-    g_d3d.stream[0] = 0; g_d3d.indices = 0; RET(c, 0, 9);
+    bind_resource(&g_d3d.stream[0], 0); bind_resource(&g_d3d.indices, 0); RET(c, 0, 9);
 }
 static void Dev_CreateVertexDeclaration(CPU *c) {
     uint32_t src = ARG(c, 1), n = 0;
-    while ((G32(src + 8 * n) & 0xFFFF) != 0xFF) n++;
+    if (!src || !ARG(c, 2)) { RET(c, D3DERR_INVALIDCALL, 3); return; }
+    for (;;) {
+        if (n > 64 || (uint64_t)src + 8 * (n + 1) > (1ull << 32)) {
+            RET(c, D3DERR_INVALIDCALL, 3); return;
+        }
+        uint32_t stream = G32(src + 8 * n) & 0xffff;
+        if (stream == 0xff) break;
+        if (stream >= 16) { RET(c, D3DERR_INVALIDCALL, 3); return; }
+        n++;
+    }
     n++;
     uint32_t o = newobj(vt_decl, K_DECL, COM_THIS(c), 2), copy = gmalloc(8 * n);
     memcpy(MEM + copy, MEM + src, 8 * n);
@@ -827,10 +853,18 @@ static void make_vtables(void) {
 }
 
 static void D3D_CreateDevice(CPU *c) {
+    uint32_t pp = ARG(c, 5), output = ARG(c, 6);
+    if (!pp || !output) { RET(c, D3DERR_INVALIDCALL, 7); return; }
     make_vtables();
-    uint32_t pp = ARG(c, 5);
     memcpy(g_d3d.pp, MEM + pp, 56);
     g_d3d.width = G32(pp) ? G32(pp) : fnv_display_width(); g_d3d.height = G32(pp + 4) ? G32(pp + 4) : fnv_display_height();
+    // Finish fallible setup before publishing a device or allocating any
+    // guest resources. A caller can retry after releasing memory.
+    if (!d3d_backend_init(&g_d3d)) {
+        P32(output, 0);
+        RET(c, D3DERR_NOTAVAILABLE, 7);
+        return;
+    }
     fnv_display_client(g_d3d.width,g_d3d.height);
     g_d3d.hwnd = ARG(c, 3); g_d3d.d3d = COM_THIS(c);
     uint32_t dev = newobj(vt_dev, 0, 0, 0);
@@ -843,8 +877,7 @@ static void D3D_CreateDevice(CPU *c) {
     g_d3d.viewport[2] = g_d3d.width; g_d3d.viewport[3] = g_d3d.height; { float one = 1.0f; memcpy(&g_d3d.viewport[5], &one, 4); }
     for (int s = 0; s < 16; s++) g_d3d.stream_freq[s] = 1;
     fprintf(stderr, "[d3d9] CreateDevice %ux%u fmt %u windowed=%u msaa=%u -> %#x\n", g_d3d.width, g_d3d.height, G32(pp + 8), G32(pp + 32), G32(pp + 16), dev);
-    d3d_backend_init(&g_d3d);
-    uint32_t output=ARG(c,6), guest_return=G32(REG(c,R_ESP));
+    uint32_t guest_return=G32(REG(c,R_ESP));
     P32(output, dev);
     RET(c, 0, 7);
     fprintf(stderr,"[d3d9-return] CreateDevice hresult=%#x output=%#x device=%#x vtable=%#x first_method=%#x guest_return=%#x esp_after=%#x\n",

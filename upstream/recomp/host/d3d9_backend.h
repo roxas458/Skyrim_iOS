@@ -27,7 +27,7 @@ int d3d_fmt_block(uint32_t fmt);
 int d3d_fmt_bpp(uint32_t fmt);
 
 void d3d_save_pipeline_cache(void);   // flush the on-disk Metal pipeline cache
-void d3d_backend_init(D3DState *s);
+int d3d_backend_init(D3DState *s);  // nonzero when the backend is ready
 void d3d_backend_resize(D3DState *s);
 void d3d_backend_created(uint32_t obj);              // resource / shader created
 void d3d_backend_dirty(uint32_t obj);                // CPU wrote it (Unlock)

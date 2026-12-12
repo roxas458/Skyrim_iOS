@@ -38,8 +38,11 @@ int fnv_probe(unsigned frameLimit) {
         input_mouse_state(&dx, &dy, &wheel, buttons);
         red += (uint32_t)dx; green += (uint32_t)dy;
         if (invoke(xinput_shims.list[0].fn, (uint32_t[]){0,pad}, 2)) return 3;
-        int16_t x,y;
+        int16_t x,y,rx,ry;
         memcpy(&x,MEM+pad+8,2); memcpy(&y,MEM+pad+10,2);
+        // Swipe look now feeds the right stick. Keep the mouse path for diagnostics.
+        memcpy(&rx,MEM+pad+12,2); memcpy(&ry,MEM+pad+14,2);
+        red += rx / 2048; green -= ry / 2048;
         uint8_t blue = (uint8_t)(64 + (abs(x)+abs(y))/512);
         uint32_t color = 0xff000000u | ((uint32_t)red<<16) | ((uint32_t)green<<8) | blue;
         if (invoke(slot(dev,43),(uint32_t[]){dev,0,0,1,color,0x3f800000,0},7)) return 4;

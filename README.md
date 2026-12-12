@@ -10,6 +10,8 @@ Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scra
 
 **Development status: 0.4.0.1 — Launcher Visual Foundation.** The ready screen uses a right-aligned scrollable text menu, silver typography, a brighter landscape with a right-side scrim, an edition/version label and a project support action. Original installation, Steam, cache preparation, settings and mod flows remain in place. Completed digital taps that fall between game polls are buffered for at most 100 ms and delivered once. Cancelled touches and context resets discard stale input. Small HUD targets gain a limited hit margin, labels have improved contrast, and symbols are reused across layout passes. Native iPhone touch feedback has four persisted levels, context transitions release obsolete inputs, and newly visible controls fade in while respecting Reduce Motion. Dialogue uses a Reply label; Favorites is recognized as an explicit menu request. Individual opacity, Mobile/Tablet/Exploration gameplay presets, validated JSON exchange and overlap warnings are available through the existing editor. The default swipe camera converts finger velocity to native analog look, settles when motion stops, and retains the legacy stick mode as an option. A persisted radial movement dead zone and input reset regressions are included. The HUD uses compact native symbols and captions, a thumb-oriented iPhone layout, a separate drawn-state interaction action, Favorites, sprint in exploration, and touch ownership fixes. Existing layout profiles, settings and menu input bindings are retained. Runtime dispatch initialization is synchronized, Win32 handle allocation skips occupied prefixes, and file objects retain save paths only when necessary. On physical iOS devices, the presentation target adapts from 60 to 30 FPS under serious thermal pressure or Low Power Mode, with a delayed recovery. Headless software pacing no longer busy-spins. Set `FNV_DISABLE_THERMAL_PACING=1` in the environment for controlled fixed-target comparisons; `FNV_NOVSYNC` preserves the existing diagnostic bypass. iOS upload ring capacity now adapts to physical RAM, temporary texture memory retention is bounded, and streaming geometry releases obsolete static copies. Upload overflow now uses separate buffers instead of overwriting encoded geometry, full depth/stencil keys prevent hash aliasing, and repeated blits reuse sampler objects. Critical-section lookups now use a per-thread cache, and shader prewarming has a dedicated queue lock and a conservative thermal-aware launch worker limit. The renderer now canonicalizes sampler state and bounds its retained sampler cache. Normal game builds omit per-function trace writes; diagnostics can be enabled explicitly. Object-cache handling is improved. Device benchmarks remain pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
 
+[Аудит версии 0.4.0.1 и план испытаний на iPhone 13](docs/IOS-AUDIT-0.4.0.1-RU.md) · [Portable checks](docs/portable-ci.md)
+
 ## Technical overview
 
 A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit DirectX 9 "Oldrim", build `1.9.32.0.8`, Steam AppID `72850`), built by **static recompilation**: the game's x86 machine code is translated to C ahead of time and compiled directly into the app, so nothing is emulated or JIT-compiled at runtime. Direct3D 9 translates straight to **Metal** — no Wine, no DXVK, no MoltenVK, one layer.
@@ -125,20 +127,17 @@ Once finished, tap **Play** to launch Skyrim.
 
 Requires an **Apple Silicon Mac** with **Xcode** (iOS SDK) and your own copy of **Skyrim (2011) `TESV.exe`**.
 
-The static translation of `TESV.exe` is shared with the macOS build and produced once by `quick-install.sh`:
+Use the exact compatible executable for the generated sources. The local translation cache is keyed by the first 12 hex digits of its SHA-256. If using the existing Mac installer to produce the cache, use a **working copy** of your files. The installer moves the game into the Mac application bundle and normally deletes its build cache. Its `--keep-cache` option preserves the translation (see [Mac build notes](docs/MACOS-PORT.md)). For an existing translation, point `SKYRIM_GENERATED` at the directory containing `table.c`, `stubs.c` and `tu_*.c`, and `SKYRIM_EXE` at the matching executable. Keep those inputs private.
 
 ```sh
-./quick-install.sh
+python3 tools/build_codecs.py ios --out deps/codecs-ios
+scripts/build-ios.sh --check-only                   # validate local inputs without invoking Xcode
+scripts/build-ios.sh                                # build and verify unsigned build/Skyrim_iOS.ipa
 ```
 
-That generates the translated C sources in `~/Library/Caches/skyrim-macos/translate-<sha>/generated` (see [`docs/MACOS-PORT.md`](docs/MACOS-PORT.md) for flags). Then build the iOS IPA or Mac Catalyst `.app`:
+The check inspects the pinned Ogg/Vorbis files and required SKSE sites. Custom translation paths still require independent confirmation of their provenance. A complete FFmpeg prefix at `deps/ffmpeg-ios` enables xWMA voices and music. Without it, the tool warns about missing audio. The build writes `build/game-validation.json` after package verification. Installing on a device requires signing. Neither a probe nor a successful package inspection establishes game startup.
 
-```sh
-scripts/build-ios.sh                                 # builds unsigned build/Skyrim_iOS.ipa
-scripts/build-mac.sh                                 # builds build-catalyst/Skyrim_iOS.app
-scripts/run-mac.sh                                   # launches Mac Catalyst build
-python3 tools/verify_ipa.py build/Skyrim_iOS.ipa --target game
-```
+For Mac Catalyst with its own prerequisites, use `scripts/build-mac.sh` and `scripts/run-mac.sh`. Set `SKYRIM_GENERATED` explicitly when using a non-default cache path.
 
 ---
 
@@ -152,9 +151,10 @@ python3 tools/verify_ipa.py build/Skyrim_iOS.ipa --target game
 
 ## Tests
 
-Every test compiles real host/iOS sources against Metal or local fixtures (no Skyrim game files needed):
+The portable checks use synthetic data. Metal and UIKit tests require Apple SDKs.
 
 ```sh
+bash tests/run_ios_portable.sh              # input, dispatch, synchronization, ASTC and build checks
 bash tests/run.sh                           # host probe: guest map, D3D COM, input
 python3 tests/ios_layout_test.py            # touch layout, profiles, settings, INI presets
 python3 tests/world_state_test.py           # world/load-screen/menu state transitions (+35 mutants)

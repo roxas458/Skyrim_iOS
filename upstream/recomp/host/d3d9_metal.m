@@ -33,6 +33,7 @@
 #include "sampler_key.h"
 #include "metal_resource_keys.h"
 #include "metal_memory_policy.h"
+#include "metal_geometry.h"
 #include "frame_pacing_policy.h"
 
 static BOOL depth_renderable(MTLPixelFormat f);
@@ -111,25 +112,38 @@ static uint32_t host_field(uint32_t o) {
     return OBJ_F(o, 2);                                       // shaders: code, ntok, host
 }
 static inline void *host_get(uint32_t o) { uint32_t i = G32(host_field(o)); return i ? hostp[i - 1] : NULL; }
-static void host_set(uint32_t o, id v) {
+static int host_set(uint32_t o, id v) {
     uint32_t i = G32(host_field(o));
-    if (i) { if (hostp[i - 1]) CFRelease(hostp[i - 1]); hostp[i - 1] = (void *)CFBridgingRetain(v); return; }   // replace
+    if (i) { if (hostp[i - 1]) CFRelease(hostp[i - 1]); hostp[i - 1] = (void *)CFBridgingRetain(v); return 1; }   // replace
     if (host_nfree) i = host_free[--host_nfree];
     else {
-        if (hostn == hostcap) { hostcap = hostcap ? hostcap * 2 : 4096; hostp = realloc(hostp, sizeof *hostp * hostcap); }
+        if (hostn == hostcap) {
+            uint32_t cap = hostcap ? hostcap * 2 : 4096;
+            if (cap <= hostcap) return 0;
+            void **grown = realloc(hostp, sizeof *hostp * cap);
+            if (!grown) return 0;
+            hostp = grown; hostcap = cap;
+        }
         i = hostn++;
     }
     hostp[i] = (void *)CFBridgingRetain(v);
     P32(host_field(o), i + 1);
+    return 1;
 }
 static void host_drop(uint32_t o) {
     uint32_t i = G32(host_field(o));
     if (!i) return;
     if (hostp[i - 1]) CFRelease(hostp[i - 1]);
     hostp[i - 1] = NULL;
-    if (host_nfree == host_freecap) { host_freecap = host_freecap ? host_freecap * 2 : 4096; host_free = realloc(host_free, sizeof *host_free * host_freecap); }
-    host_free[host_nfree++] = i - 1;
     P32(host_field(o), 0);
+    if (host_nfree == host_freecap) {
+        uint32_t cap = host_freecap ? host_freecap * 2 : 4096;
+        if (cap <= host_freecap) return;
+        uint32_t *grown = realloc(host_free, sizeof *host_free * cap);
+        if (!grown) return; // the resource is released even when we cannot reuse its slot
+        host_free = grown; host_freecap = cap;
+    }
+    host_free[host_nfree++] = i - 1;
 }
 
 static uint64_t ff_skipped, draws_done, draws_encoded;   // draws_done is reset for the fps line; draws_encoded never is
@@ -477,17 +491,19 @@ static void bc_decode_level(int bc, const uint8_t *src, uint32_t pitch, uint32_t
 // Accessed under the existing renderer lock. replaceRegion copies the source
 // before returning, so large conversions need not remain resident afterward.
 static SkyrimTextureScratch texture_scratch;
-static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) {
-    if (t.tex.storageMode == MTLStorageModePrivate) return;           // GPU-written targets are not uploaded
+static int upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) {
+    if (t.tex.storageMode == MTLStorageModePrivate) return 1;           // GPU-written targets are not uploaded
     uint32_t w = G32(OBJ_F(surf, S_W)), h = G32(OBJ_F(surf, S_H)), pitch = G32(OBJ_F(surf, S_PITCH));
     int blk = d3d_fmt_block(t.fmt);
     uint32_t rows = blk ? (h + 3) / 4 : h;
     const uint8_t *bytes = d3d_surf_begin(surf);
+    int ok = 1;  // A never-written surface has no CPU data to upload.
     if (bytes) {
         if (t.fmt == 20) {
             uint32_t dpitch = w * 4;
             uint8_t *tmp = skyrim_texture_scratch_get(&texture_scratch, (size_t)dpitch * h);
-            if (tmp) {
+            if (!tmp) ok = 0;
+            else {
                 for (uint32_t y = 0; y < h; y++) {
                     const uint8_t *sr = bytes + (size_t)y * pitch;
                     uint8_t *dr = tmp + (size_t)y * dpitch;
@@ -510,7 +526,8 @@ static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) 
                 uint32_t dpitch = bw * 16u;
                 size_t dsize = (size_t)dpitch * bh;
                 uint8_t *astc_scratch = skyrim_texture_scratch_get(&texture_scratch, dsize);
-                if (astc_scratch) {
+                if (!astc_scratch) ok = 0;
+                else {
                     if (!astc_cache_lookup(bc, bytes, pitch, w, h, astc_scratch, dsize))
                         bc_to_astc_level(bc, bytes, pitch, w, h, astc_scratch);
                     [t.tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:astc_scratch
@@ -521,7 +538,8 @@ static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) 
                 uint32_t bpp = bc == 4 ? 1u : (bc == 5 ? 2u : 4u);
                 uint32_t dpitch = w * bpp;
                 uint8_t *tmp = skyrim_texture_scratch_get(&texture_scratch, (size_t)dpitch * h);
-                if (tmp) {
+                if (!tmp) ok = 0;
+                else {
                     bc_decode_level(bc, bytes, pitch, w, h, tmp, dpitch);
                     [t.tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:tmp
                              bytesPerRow:dpitch bytesPerImage:(size_t)dpitch * h];
@@ -534,6 +552,7 @@ static void upload_level(HTex *t, uint32_t surf, uint32_t face, uint32_t level) 
         }
     }
     d3d_surf_end();
+    return ok;
 }
 
 // the host texture for a guest texture / surface object (created on first use, uploads pending dirt)
@@ -548,26 +567,30 @@ static HTex *host_tex(uint32_t o) {
             t = make_tex(G32(OBJ_F(o, T_FMT)), G32(OBJ_F(o, T_W)), G32(OBJ_F(o, T_H)), G32(OBJ_F(o, T_LEVELS)), G32(OBJ_F(o, T_FACES)), 1,
                          (G32(OBJ_F(o, T_USAGE)) & 3) != 0);
             if (!t) return nil;
-            host_set(o, t);
+            if (!host_set(o, t)) return nil;
             P32(OBJ_F(o, T_DIRTY), 1);
             for (uint32_t i = 0; i < t.levels * t.faces; i++) P32(OBJ_F(G32(G32(OBJ_F(o, T_SURFS)) + 4 * i), S_DIRTY), 1);
         } else if (kind == K_SURF) {
             t = make_tex(G32(OBJ_F(o, S_FMT)), G32(OBJ_F(o, S_W)), G32(OBJ_F(o, S_H)), 1, 1, G32(OBJ_F(o, S_MS)) > 1 ? G32(OBJ_F(o, S_MS)) : 1,
                          (G32(OBJ_F(o, S_USAGE)) & 3) != 0);
             if (!t) return nil;
-            host_set(o, t);
-            if (!(G32(OBJ_F(o, S_USAGE)) & 3)) upload_level(t, o, 0, 0);
-            return t;
+            if (!host_set(o, t)) return nil;
+            if (!(G32(OBJ_F(o, S_USAGE)) & 3)) P32(OBJ_F(o, S_DIRTY), 1);
         } else return nil;
     }
     if ((kind == K_TEX || kind == K_CUBE) && G32(OBJ_F(o, T_DIRTY))) {
-        P32(OBJ_F(o, T_DIRTY), 0);
         for (uint32_t f = 0; f < t.faces; f++)
             for (uint32_t l = 0; l < t.levels; l++) {
                 uint32_t su = G32(G32(OBJ_F(o, T_SURFS)) + 4 * (f * t.levels + l));
-                if (G32(OBJ_F(su, S_DIRTY))) { P32(OBJ_F(su, S_DIRTY), 0); upload_level(t, su, f, l); }
+                if (!G32(OBJ_F(su, S_DIRTY))) continue;
+                if (!upload_level(t, su, f, l)) return nil;
+                P32(OBJ_F(su, S_DIRTY), 0);
             }
-    } else if (kind == K_SURF && G32(OBJ_F(o, S_DIRTY))) { P32(OBJ_F(o, S_DIRTY), 0); upload_level(t, o, 0, 0); }
+        P32(OBJ_F(o, T_DIRTY), 0);
+    } else if (kind == K_SURF && G32(OBJ_F(o, S_DIRTY))) {
+        if (!upload_level(t, o, 0, 0)) return nil;
+        P32(OBJ_F(o, S_DIRTY), 0);
+    }
     return t;
 }
 // the specific level/face slice a surface is (for render targets that are texture levels)
@@ -610,7 +633,7 @@ static HShader *host_shader(uint32_t o) {
         return nil;
     }
     h.keep = [NSMutableArray array];
-    host_set(o, h);
+    if (!host_set(o, h)) return nil;
     return h;
 }
 // ---- where compiling happens ------------------------------------------------------------------
@@ -850,6 +873,9 @@ static int perf_gpu_duration(double start, double end, uint64_t *ns) {
 }
 static void perf_gpu_completed(id<MTLCommandBuffer> b) {
     uint64_t ns;
+    if (b.status == MTLCommandBufferStatusError)
+        fprintf(stderr, "[metal] GPU error %ld: %s\n", (long)b.error.code,
+                b.error.localizedDescription.UTF8String ?: "unknown");
     int valid = b.status == MTLCommandBufferStatusCompleted && perf_gpu_duration(b.GPUStartTime, b.GPUEndTime, &ns);
     pthread_mutex_lock(&perf_gpu_lock);
     if (valid) {
@@ -1049,6 +1075,7 @@ static MTLVertexDescriptor *vertex_desc(D3DState *s, const SMInfo *vi, uint32_t 
         uint16_t stream, off; uint8_t type, method, usage, uidx;
         memcpy(&stream, MEM + e, 2); memcpy(&off, MEM + e + 2, 2); type = MEM[e + 4]; method = MEM[e + 5]; usage = MEM[e + 6]; uidx = MEM[e + 7];
         if (stream == 0xFF) break;
+        if (stream >= 16) return nil;
         (void)method;
         for (int r = 0; r < 16; r++) {
             if (vi->in_usage[r] != usage || vi->in_index[r] != uidx) continue;
@@ -1224,9 +1251,11 @@ static void ensure_cmd(void) { if (!cmd) cmd = [queue commandBuffer]; }
 
 static void begin_pass(D3DState *s, uint32_t clear_flags, uint32_t color, float z, uint32_t stencil) {
     end_pass(); ensure_cmd();
+    if (!cmd) return;
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
     for (int i = 0; i < 4; i++) {
         NSUInteger lv, sl; id<MTLTexture> t = surf_target(s->rt[i], &lv, &sl);
+        if (!t && s->rt[i]) return;  // do not encode a partial set of bound targets
         if (!t) continue;
         rp.colorAttachments[i].texture = t; rp.colorAttachments[i].level = lv; rp.colorAttachments[i].slice = sl;
         rp.colorAttachments[i].loadAction = (clear_flags & 1) ? MTLLoadActionClear : MTLLoadActionLoad;
@@ -1235,6 +1264,7 @@ static void begin_pass(D3DState *s, uint32_t clear_flags, uint32_t color, float 
     }
     if (s->ds) {
         NSUInteger lv, sl; id<MTLTexture> t = surf_target(s->ds, &lv, &sl);
+        if (!t) return;
         // Same guard as in setup_draw: a colour surface left bound as the depth-stencil target
         // would assert inside Metal here too, when the pass is encoded rather than when the
         // pipeline is built. The pass and the pipeline have to agree, so both skip it.
@@ -1248,6 +1278,7 @@ static void begin_pass(D3DState *s, uint32_t clear_flags, uint32_t color, float 
             }
         }
     }
+    if (!rp.colorAttachments[0].texture && !rp.depthAttachment.texture) return;
     enc = [cmd renderCommandEncoderWithDescriptor:rp];
     ec_reset();
     memcpy(enc_rt, s->rt, sizeof enc_rt); enc_ds = s->ds;
@@ -1290,7 +1321,7 @@ static id<MTLBuffer> ring_put(const void *p, uint32_t n, uint32_t *offset) {
                                         options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
     if (!spill) {
         fprintf(stderr, "[metal] failed to allocate upload spill (%u bytes)\n", n);
-        abort();
+        return nil;
     }
     if (!ring_spill_bytes)
         fprintf(stderr, "[metal] upload ring full; preserving earlier draws with a spill buffer\n");
@@ -1333,21 +1364,18 @@ static id<MTLSamplerState> sampler(D3DState *s, int i, int compare) {
 }
 
 static int prim_info(uint32_t prim, uint32_t count, MTLPrimitiveType *pt, uint32_t *nverts) {
-    switch (prim) {
-    case 1: *pt = MTLPrimitiveTypePoint; *nverts = count; return 1;
-    case 2: *pt = MTLPrimitiveTypeLine; *nverts = count * 2; return 1;
-    case 3: *pt = MTLPrimitiveTypeLineStrip; *nverts = count + 1; return 1;
-    case 4: *pt = MTLPrimitiveTypeTriangle; *nverts = count * 3; return 1;
-    case 5: *pt = MTLPrimitiveTypeTriangleStrip; *nverts = count + 2; return 1;
-    case 6: *pt = MTLPrimitiveTypeTriangle; *nverts = count * 3; return 2;     // fan: expanded
-    }
-    return 0;
+    if (!skyrim_primitive_elements(prim, count, nverts)) return 0;
+    static const MTLPrimitiveType types[] = { MTLPrimitiveTypePoint, MTLPrimitiveTypePoint,
+        MTLPrimitiveTypeLine, MTLPrimitiveTypeLineStrip, MTLPrimitiveTypeTriangle,
+        MTLPrimitiveTypeTriangleStrip, MTLPrimitiveTypeTriangle };
+    *pt = types[prim];
+    return prim == 6 ? 2 : 1;
 }
 
 // Everything a pipeline depends on, compared with memcmp.
 typedef struct {
     uint32_t vs, ps, decl, depth_mask, fvf;
-    uint32_t stride[8], inst_step[8];
+    uint32_t stride[16], inst_step[16];
     uint32_t rtfmt[4], rtwm[4], dsfmt, samples;
     uint32_t blend_en, src, dst, op, sep, srca, dsta, opa;
 } PipeKey;
@@ -1525,6 +1553,7 @@ static int setup_draw(D3DState *s) {
     }
     if (!s->decl && !screen) return 0;
     ensure_pass(s);
+    if (!enc) return 0;
     rt_pass_issued++;                      // FNV_RT_DIAG: this draw belongs to the pass now open
     PipeKey k; memset(&k, 0, sizeof k);
     k.vs = s->vs; k.ps = s->ps; k.decl = s->decl;
@@ -1533,7 +1562,7 @@ static int setup_draw(D3DState *s) {
         uint32_t t = s->tex[i];
         if (t && OBJ_KIND(t) == K_TEX && is_depth_fmt(G32(OBJ_F(t, T_FMT)))) k.depth_mask |= 1u << i;
     }
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 16; i++) {
         k.stride[i] = s->stream_stride[i];
         if (s->stream_freq[i] & 0x80000000u) {
             uint32_t div = s->stream_freq[i] & 0x3FFFFFFFu;
@@ -1857,10 +1886,14 @@ static int setup_draw(D3DState *s) {
     if (vn > 256) vn = 256;
     if (pn > 224) pn = 224;
     if (s->vsc_dirty || last_ring_for_consts != ring_idx || vn > last_vs_n) {
-        last_vs_buffer = ring_put(s->vsc, (vn ? vn : 1) * 16, &last_vs_off); last_vs_n = vn; s->vsc_dirty = 0;
+        last_vs_buffer = ring_put(s->vsc, (vn ? vn : 1) * 16, &last_vs_off);
+        if (!last_vs_buffer) { s->vsc_dirty = 1; return 0; }
+        last_vs_n = vn; s->vsc_dirty = 0;
     }
     if (s->psc_dirty || last_ring_for_consts != ring_idx || pn > last_ps_n) {
-        last_ps_buffer = ring_put(s->psc, (pn ? pn : 1) * 16, &last_ps_off); last_ps_n = pn; s->psc_dirty = 0;
+        last_ps_buffer = ring_put(s->psc, (pn ? pn : 1) * 16, &last_ps_off);
+        if (!last_ps_buffer) { s->psc_dirty = 1; return 0; }
+        last_ps_n = pn; s->psc_dirty = 0;
     }
     last_ring_for_consts = ring_idx;
     ec_vbuf(last_vs_buffer, last_vs_off, 20);
@@ -1911,6 +1944,7 @@ static int setup_draw(D3DState *s) {
             }
             tv = dummy_tex;
         }
+        if (!tv) return 0;
         if (ec.ftex[i] != tv) { [enc setFragmentTexture:tv atIndex:i]; ec.ftex[i] = tv; }
         id<MTLSamplerState> sm = sampler(s, i, 0);
         if (ec.fsamp[i] != sm) { [enc setFragmentSamplerState:sm atIndex:i]; ec.fsamp[i] = sm; }
@@ -1918,6 +1952,7 @@ static int setup_draw(D3DState *s) {
     for (int i = 0; i < 4; i++) {
         if (!(vs->info.samplers & (1u << i))) continue;
         __unsafe_unretained HTex *t = host_tex(s->tex[16 + i]);
+        if (s->tex[16 + i] && !t.view) return 0;
         if (t) {
             if (ec.vtex[i] != t.view) { [enc setVertexTexture:t.view atIndex:i]; ec.vtex[i] = t.view; }
             id<MTLSamplerState> sm = sampler(s, 16 + i, 0);
@@ -1953,97 +1988,111 @@ static id<MTLBuffer> static_buf(uint32_t b) {
     }
     id<MTLBuffer> m = [dev newBufferWithBytes:MEM + G32(OBJ_F(b, B_DATA)) length:len options:MTLResourceStorageModeShared];
     if (!m) return nil;  // leave dirty state intact so a later draw can retry
-    host_set(b, m);
+    if (!host_set(b, m)) return nil;
     P32(OBJ_F(b, B_DIRTY), 0); P32(OBJ_F(b, B_UPS), ups + 1);
     return m;
 }
 
-static void bind_streams(D3DState *s, uint32_t streams, uint32_t first_vertex, uint32_t nverts, uint32_t inst_count) {
+static int bind_streams(D3DState *s, uint32_t streams, uint32_t first_vertex, uint32_t nverts, uint32_t inst_count) {
     for (int st = 0; st < 16; st++) {
         if (!(streams & (1u << st))) continue;
         uint32_t b = s->stream[st];
-        if (!b) continue;
+        if (!b) return 0;
         uint32_t stride = s->stream_stride[st], len = G32(OBJ_F(b, B_LEN)), data = G32(OBJ_F(b, B_DATA));
-        uint32_t start, n;
+        uint64_t start = s->stream_off[st], entries = nverts;
         if (s->stream_freq[st] & 0x80000000u) {
             uint32_t div = s->stream_freq[st] & 0x3FFFFFFFu;
             uint32_t rate = div ? div : 1;
-            uint32_t ninst = (inst_count + rate - 1) / rate;
-            start = s->stream_off[st];
-            n = ninst * stride + 64;
+            entries = ((uint64_t)inst_count + rate - 1) / rate;
         } else {
-            start = s->stream_off[st] + first_vertex * stride;
-            n = nverts * stride + 64;
+            start += (uint64_t)first_vertex * stride;
         }
-        if (start >= len) continue;
-        if (start + n > len) n = len - start;
+        if (start >= len || !skyrim_guest_span(data, len, 1)) return 0;
+        uint64_t bytes = entries * stride + 64;
+        uint32_t n = bytes > len - start ? (uint32_t)(len - start) : (uint32_t)bytes;
         __unsafe_unretained id<MTLBuffer> sb = (start & 3) ? nil : static_buf(b);
         if (sb) { ec_vbuf(sb, start, st); continue; }
         uint32_t off;
         id<MTLBuffer> upload = ring_put(MEM + data + start, n, &off);
+        if (!upload) return 0;
         ec_vbuf(upload, off, st);
     }
+    return 1;
+}
+
+static int draw_fan(uint32_t count, const uint8_t *src, unsigned size, uint32_t instances, uint32_t min_index) {
+    uint32_t bytes = count * 12; // checked by skyrim_primitive_elements
+    uint32_t *ix = malloc(bytes);
+    if (!ix) return 0;
+    skyrim_expand_fan(ix, src, size, count);
+    uint32_t off;
+    id<MTLBuffer> indices = ring_put(ix, bytes, &off);
+    free(ix);
+    if (!indices) return 0;
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count * 3 indexType:MTLIndexTypeUInt32
+         indexBuffer:indices indexBufferOffset:off instanceCount:instances baseVertex:-(NSInteger)min_index baseInstance:0];
+    return 1;
 }
 
 static void d3d_backend_draw_impl(D3DState *s, uint32_t prim, uint32_t start, uint32_t count, int indexed, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices) {
     s->draws++;
-    if (!count) return;
-    int r = setup_draw(s);
-    if (!r) return;
     MTLPrimitiveType pt; uint32_t n;
     int kind = prim_info(prim, count, &pt, &n);
     if (!kind) return;
+    int r = setup_draw(s);
+    if (!r) return;
     if (!indexed) {
-        bind_streams(s, (uint32_t)r & 0xFFFF, start, n, 1);
-        if (kind == 2) {   // fan -> list indices
-            uint16_t *ix = malloc(sizeof(uint16_t) * n);
-            for (uint32_t i = 0; i < count; i++) { ix[3 * i] = 0; ix[3 * i + 1] = (uint16_t)(i + 1); ix[3 * i + 2] = (uint16_t)(i + 2); }
-            uint32_t off; id<MTLBuffer> upload = ring_put(ix, 2 * n, &off); free(ix);
-            [enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt16 indexBuffer:upload indexBufferOffset:off];
+        if (!bind_streams(s, (uint32_t)r & 0xFFFF, start, n, 1)) return;
+        if (kind == 2) {
+            if (!draw_fan(count, NULL, 0, 1, 0)) return;
         } else [enc drawPrimitives:pt vertexStart:0 vertexCount:n];
     } else {
         uint32_t ib = s->indices;
         if (!ib) return;
         uint32_t inst_count = (s->stream_freq[0] & 0x40000000u) ? (s->stream_freq[0] & 0x3FFFFFFFu) : 1u;
-        if (!inst_count) return;
+        int64_t first = (int64_t)base_vertex + min_index;
+        if (!inst_count || first < 0 || first > UINT32_MAX || !num_vertices) return;
         int i32 = G32(OBJ_F(ib, B_FMT)) == 102;
-        uint32_t isz = i32 ? 4 : 2, idata = G32(OBJ_F(ib, B_DATA));
-        // vertices the indices can touch: [base+min, base+min+num_vertices)
-        bind_streams(s, (uint32_t)r & 0xFFFF, (uint32_t)(base_vertex + (int32_t)min_index), num_vertices, inst_count);
-        if (kind == 2) return;   // indexed fans: not used by FNV
-        id<MTLBuffer> ibuf = ((start * isz) & 3) ? nil : static_buf(ib);
+        uint32_t isz = i32 ? 4 : 2, idata = G32(OBJ_F(ib, B_DATA)), len = G32(OBJ_F(ib, B_LEN));
+        if (!skyrim_guest_span(idata, len, 1) || !skyrim_index_span(len, start, n, isz)) return;
+        if (!bind_streams(s, (uint32_t)r & 0xFFFF, (uint32_t)first, num_vertices, inst_count)) return;
         uint32_t ioff = start * isz;
-        if (!ibuf) ibuf = ring_put(MEM + idata + start * isz, n * isz, &ioff);
-        [enc drawIndexedPrimitives:pt indexCount:n indexType:i32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:ibuf
-                 indexBufferOffset:ioff instanceCount:inst_count baseVertex:-(NSInteger)min_index baseInstance:0];
+        if (kind == 2) {
+            if (!draw_fan(count, MEM + idata + ioff, isz, inst_count, min_index)) return;
+        } else {
+            id<MTLBuffer> ibuf = (ioff & 3) ? nil : static_buf(ib);
+            if (!ibuf) ibuf = ring_put(MEM + idata + ioff, n * isz, &ioff);
+            if (!ibuf) return;
+            [enc drawIndexedPrimitives:pt indexCount:n indexType:i32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:ibuf
+                     indexBufferOffset:ioff instanceCount:inst_count baseVertex:-(NSInteger)min_index baseInstance:0];
+        }
     }
     draws_done++; draws_encoded++;
 }
 
 static void d3d_backend_draw_up_impl(D3DState *s, uint32_t prim, uint32_t count, uint32_t vdata, uint32_t vstride, uint32_t idata, uint32_t ifmt, uint32_t min_index, uint32_t num_vertices) {
     s->draws++;
-    if (!count || !vdata) return;
+    MTLPrimitiveType pt; uint32_t n;
+    int kind = prim_info(prim, count, &pt, &n);
+    if (!kind || (idata && (!num_vertices || min_index > UINT32_MAX - num_vertices))) return;
+    uint32_t nv = idata ? min_index + num_vertices : n, isz = ifmt == 102 ? 4 : 2;
+    if (!skyrim_guest_span(vdata, nv, vstride) || (idata && !skyrim_guest_span(idata, n, isz))) return;
     uint32_t saved_stride = s->stream_stride[0];
     s->stream_stride[0] = vstride;
     int r = setup_draw(s);
     s->stream_stride[0] = saved_stride;
     if (!r) return;
-    MTLPrimitiveType pt; uint32_t n;
-    int kind = prim_info(prim, count, &pt, &n);
-    if (!kind) return;
-    uint32_t nv = idata ? min_index + num_vertices : n;
     uint32_t off;
     id<MTLBuffer> vertices = ring_put(MEM + vdata, nv * vstride, &off);
+    if (!vertices) return;
     ec_vbuf(vertices, off, 0);
-    if (idata) {
-        uint32_t isz = ifmt == 102 ? 4 : 2, ioff;
+    if (kind == 2) {
+        if (!draw_fan(count, idata ? MEM + idata : NULL, isz, 1, 0)) return;
+    } else if (idata) {
+        uint32_t ioff;
         id<MTLBuffer> indices = ring_put(MEM + idata, n * isz, &ioff);
+        if (!indices) return;
         [enc drawIndexedPrimitives:pt indexCount:n indexType:isz == 4 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:indices indexBufferOffset:ioff];
-    } else if (kind == 2) {
-        uint16_t *ix = malloc(sizeof(uint16_t) * n);
-        for (uint32_t i = 0; i < count; i++) { ix[3 * i] = 0; ix[3 * i + 1] = (uint16_t)(i + 1); ix[3 * i + 2] = (uint16_t)(i + 2); }
-        uint32_t ioff; id<MTLBuffer> indices = ring_put(ix, 2 * n, &ioff); free(ix);
-        [enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt16 indexBuffer:indices indexBufferOffset:ioff];
     } else [enc drawPrimitives:pt vertexStart:0 vertexCount:n];
     draws_done++; draws_encoded++;
 }
@@ -2707,6 +2756,7 @@ static id<MTLTexture> run_fxaa(id<MTLTexture> src) {
     }
     if (!fxaa_out) return src;
     end_pass(); ensure_cmd();
+    if (!cmd) return;
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture = fxaa_out;
     rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -2790,9 +2840,45 @@ static id<MTLTexture> run_metalfx_spatial(id<MTLTexture> src, NSUInteger outW, N
     return dst;
 }
 
-void d3d_backend_init(D3DState *s) {
+static int allocate_upload_rings(void) {
+    uint32_t size = RING_SIZE;
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(FNV_PROBE)
+    size = skyrim_ios_ring_capacity(NSProcessInfo.processInfo.physicalMemory);
+#endif
+    for (; size; size = skyrim_smaller_ring(size)) {
+        for (int i = 0; i < 3; i++) {
+            ring[i] = [dev newBufferWithLength:size
+                options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+            if (!ring[i]) break;
+        }
+        if (ring[0] && ring[1] && ring[2]) {
+            ring_capacity = size;
+            fprintf(stderr, "[metal] upload rings: %u MiB x 3\n", size >> 20);
+            return 1;
+        }
+        for (int i = 0; i < 3; i++) ring[i] = nil;
+        fprintf(stderr, "[metal] unable to allocate %u MiB x 3\n", size >> 20);
+    }
+    return 0;
+}
+
+int d3d_backend_init(D3DState *s) {
+    if (inflight) return 1; // one shared device, do not replace in-flight resources
     trace_metal = getenv("FNV_TRACE_METAL") != NULL;
+    unsigned outW = fnv_output_width() ? fnv_output_width() : s->width;
+    unsigned outH = fnv_output_height() ? fnv_output_height() : s->height;
     dev = MTLCreateSystemDefaultDevice();
+    queue = [dev newCommandQueue];
+    BOOL headless = getenv("FNV_HEADLESS") != NULL;
+    if (dev && !headless) layer = fnv_surface(dev, CGSizeMake(outW, outH));
+    pipe_tab = calloc(PIPE_TAB, sizeof *pipe_tab);
+    if (!dev || !queue || (!headless && !layer) || !pipe_tab || !allocate_upload_rings()) {
+        fprintf(stderr, "[metal] initialization failed: device=%d queue=%d surface=%d pipelines=%d\n",
+                dev != nil, queue != nil, layer != nil, pipe_tab != NULL);
+        free(pipe_tab); pipe_tab = NULL;
+        queue = nil; layer = nil; dev = nil;
+        return 0;
+    }
     bc_ok = dev.supportsBCTextureCompression && !getenv("FNV_FORCE_ASTC");
     astc_ok = [dev supportsFamily:MTLGPUFamilyApple2];
     pipeline_cache_open();
@@ -2805,7 +2891,6 @@ void d3d_backend_init(D3DState *s) {
         fprintf(stderr, "[metal] BC texture compression: %s%s\n", bc_ok ? "supported" : "unsupported",
                 bc_ok ? "" : " - DXT/ATI blocks will be decoded on the CPU");
     }
-    queue = [dev newCommandQueue];
     copts = [MTLCompileOptions new];
     if (@available(macOS 15.0, iOS 18.0, *)) {
         copts.mathMode = MTLMathModeSafe;
@@ -2827,35 +2912,17 @@ void d3d_backend_init(D3DState *s) {
                 bin_batch ? "every pipeline batch (FNV_PIPELINE_CACHE_BATCH)"
                           : "when the game leaves the screen");
 
-    pipe_tab = calloc(PIPE_TAB, sizeof *pipe_tab); pipe_keep = [NSMutableArray array];
+    pipe_keep = [NSMutableArray array];
     samp_keep = [NSMutableArray array]; dss_keep = [NSMutableArray array];
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(FNV_PROBE)
-    ring_capacity = skyrim_ios_ring_capacity(NSProcessInfo.processInfo.physicalMemory);
-#endif
-    // Keep the original three-slot synchronization. The 0.2.2 spill path handles
-    // unusually large frames without overwriting resources or reducing quality.
-    for (int i = 0; i < 3; i++) ring[i] = [dev newBufferWithLength:ring_capacity options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
-    fprintf(stderr, "[metal] upload rings: %u MiB x 3\n", ring_capacity >> 20);
-    if (!dev || !queue || !ring[0] || !ring[1] || !ring[2]) {
-        fprintf(stderr, "[metal] Metal device, queue, or upload buffers unavailable\n");
-        abort();
-    }
     rec_init();
     inflight = dispatch_semaphore_create(3);
-
-    unsigned outW = fnv_output_width() ? fnv_output_width() : s->width;
-    unsigned outH = fnv_output_height() ? fnv_output_height() : s->height;
-    if (getenv("FNV_HEADLESS")) {          // offscreen: real rendering, no window, no focus change
+    if (!layer) {
         fprintf(stderr, "[metal] %s, offscreen %ux%u -> %ux%u (upscaler=%s, aa=%s)\n",
                 dev.name.UTF8String, s->width, s->height, outW, outH,
-                fnv_graphics_upscaler() == 1 ? "metalfx" : "bilinear",
-                aa_name());
-        dispatch_semaphore_wait(inflight, DISPATCH_TIME_FOREVER);
-        return;
+                fnv_graphics_upscaler() == 1 ? "metalfx" : "bilinear", aa_name());
     }
-    layer = fnv_surface(dev, CGSizeMake(outW, outH));
-    if (!layer) { fprintf(stderr, "[metal] no Metal surface\n"); abort(); }
     dispatch_semaphore_wait(inflight, DISPATCH_TIME_FOREVER);
+    return 1;
 }
 static void d3d_backend_resize_impl(D3DState *s) {
     unsigned outW = fnv_output_width() ? fnv_output_width() : s->width;
@@ -2900,6 +2967,8 @@ static void d3d_backend_present_impl(D3DState *s) {
         perf_add_interval(&frame_perf, present_start, perf_thread_cpu_ns(), present_thread);
         uint64_t frame_drawable0 = frame_perf.drawable_ns, frame_inflight0 = frame_perf.inflight_ns;
         end_pass(); ensure_cmd();
+        // No submission means no completion callback can release a slot.
+        if (!cmd) { fprintf(stderr, "[metal] command buffer unavailable\n"); return; }
         uint64_t drawable_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         id<CAMetalDrawable> drawable = layer ? [layer nextDrawable] : nil;
         frame_perf.drawable_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - drawable_start;
@@ -2933,6 +3002,7 @@ static void d3d_backend_present_impl(D3DState *s) {
             if (linear_out) { blit(final_tex, linear_out, 0, 0, 1); final_tex = linear_out; }
         }
         if (final_tex && do_dump) dump_png(final_tex, s->frames + 1);
+        if (!cmd) return; // a diagnostic dump may have split the command buffer
         if (drawable && final_tex && !presented_directly) blit(final_tex, drawable.texture, 0, 0, 1);
         if (final_tex) rec_frame(final_tex);
         if (drawable) {

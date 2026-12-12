@@ -64,6 +64,23 @@ int main(int argc,char **argv){
         CALL(Dev_SetDepthStencilSurface,0,d);CALL(Dev_SetDepthStencilSurface,0,d);CHECK(G32(d+4)==2);
         CALL(Dev_SetRenderTarget,0,0,0);CALL(Dev_SetDepthStencilSurface,0,0);CHECK(G32(b+4)==1&&G32(d+4)==1);
         CALL(Unk_Release,a);CALL(Unk_Release,b);CALL(Unk_Release,d);reap_all();CHECK(ngrave==0);
+    }else if(!strcmp(mode,"user-memory")){
+        uint32_t b=new_buffer(0,K_VB,256,0,0,1), ix=new_buffer(0,K_IB,256,0,101,1);
+        uint32_t out=gmalloc(4), invalid=gmalloc(65*8);
+        CHECK(CALL(Buf_Lock,b,250,6,out,0)==0 && G32(out)==G32(OBJ_F(b,B_DATA))+250);
+        CHECK(CALL(Buf_Lock,b,250,7,out,0)==D3DERR_INVALIDCALL);
+        CHECK(CALL(Buf_Lock,b,UINT32_MAX,2,out,0)==D3DERR_INVALIDCALL);
+        CHECK(CALL(Dev_CreateVertexDeclaration,0,invalid,out)==D3DERR_INVALIDCALL);
+        P32(invalid,16);P32(invalid+8,255);
+        CHECK(CALL(Dev_CreateVertexDeclaration,0,invalid,out)==D3DERR_INVALIDCALL);
+        CALL(Dev_SetStreamSource,0,0,b,0,16);CALL(Dev_SetIndices,0,ix);
+        CALL(Dev_DrawPrimitiveUP,0,4,1,invalid,16);
+        CHECK(!g_d3d.stream[0] && G32(b+4)==1 && G32(ix+4)==2);
+        CALL(Dev_SetStreamSource,0,0,b,0,16);
+        CALL(Dev_DrawIndexedPrimitiveUP,0,4,0,3,1,invalid,101,invalid,16);
+        CHECK(!g_d3d.stream[0] && !g_d3d.indices && G32(b+4)==1 && G32(ix+4)==1);
+        CALL(Unk_Release,b);CALL(Unk_Release,ix);reap_all();
+        CHECK(ngrave==0 && !d3d_buf_live);
     }else if(!strcmp(mode,"shader-declaration")){
         uint32_t vs=newobj(vt_vs,K_VS,0,3),ps=newobj(vt_ps,K_PS,0,3),decl=newobj(vt_decl,K_DECL,0,2);
         CALL(Dev_SetVertexShader,0,vs);CALL(Dev_SetPixelShader,0,ps);CALL(Dev_SetVertexDeclaration,0,decl);

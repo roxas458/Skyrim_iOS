@@ -1130,7 +1130,8 @@ static void fn_Game_ModPerkPoints(PapyrusCtx *ctx) {
     int32_t delta = ctx_int(ctx, 0, 0);
     if (p) {
         int32_t cur = (int32_t)MEM[p + 0x6E1u] + delta;
-        if (cur < 0) cur = 0; if (cur > 255) cur = 255;
+        if (cur < 0) cur = 0;
+        if (cur > 255) cur = 255;
         MEM[p + 0x6E1u] = (uint8_t)cur;
     }
 }

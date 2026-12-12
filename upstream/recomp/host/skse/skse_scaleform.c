@@ -832,11 +832,13 @@ static void load_bsa_plugin_translations(CPU *c) {
 
         char guest_path[512];
         if (!is_en) {
-            snprintf(guest_path, sizeof(guest_path), "Interface\\Translations\\%s_ENGLISH.txt", p);
-            parse_guest_translation_path(c, g_scaleform_translator, guest_path);
+            int n = snprintf(guest_path, sizeof(guest_path), "Interface\\Translations\\%s_ENGLISH.txt", p);
+            if (n > 0 && (size_t)n < sizeof guest_path)
+                parse_guest_translation_path(c, g_scaleform_translator, guest_path);
         }
-        snprintf(guest_path, sizeof(guest_path), "Interface\\Translations\\%s_%s.txt", p, lang);
-        parse_guest_translation_path(c, g_scaleform_translator, guest_path);
+        int n = snprintf(guest_path, sizeof(guest_path), "Interface\\Translations\\%s_%s.txt", p, lang);
+        if (n > 0 && (size_t)n < sizeof guest_path)
+            parse_guest_translation_path(c, g_scaleform_translator, guest_path);
     }
     fclose(f);
 }
@@ -879,7 +881,8 @@ void skse_hook_scaleform_translator(CPU *c) {
                     if (de->d_name[0] == '.') continue;
                     if (!ends_with_ci(de->d_name, ".txt")) continue;
                     snprintf(files[nfiles].name, sizeof(files[nfiles].name), "%s", de->d_name);
-                    snprintf(files[nfiles].path, sizeof(files[nfiles].path), "%s/%s", dir_path, de->d_name);
+                    int written = snprintf(files[nfiles].path, sizeof(files[nfiles].path), "%s/%s", dir_path, de->d_name);
+                    if (written < 0 || (size_t)written >= sizeof(files[nfiles].path)) continue;
                     nfiles++;
                 }
                 closedir(d);

@@ -11,6 +11,12 @@ static inline uint32_t skyrim_ios_ring_capacity(uint64_t physical_memory) {
     return 192u << 20;
 }
 
+// Retry a complete set of three rings at a smaller capacity. A probe
+// already starts below the game minimum. Zero means no more retries.
+static inline uint32_t skyrim_smaller_ring(uint32_t capacity) {
+    return capacity > (16u << 20) ? capacity / 2 : 0;
+}
+
 #define SKYRIM_TEXTURE_SCRATCH_LIMIT (4u << 20)
 typedef struct {
     uint8_t *cached;

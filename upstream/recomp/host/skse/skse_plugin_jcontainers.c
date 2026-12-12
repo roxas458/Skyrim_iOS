@@ -1143,7 +1143,8 @@ static void fn_JV_readFromDirectory(PapyrusCtx *ctx) {
         size_t nl = strlen(de->d_name);
         if (elen > 0u && (nl < elen || strcasecmp(de->d_name + nl - elen, ext) != 0)) continue;
         char fp[1600];
-        snprintf(fp, sizeof(fp), "%s/%s", dp, de->d_name);
+        int written = snprintf(fp, sizeof(fp), "%s/%s", dp, de->d_name);
+        if (written < 0 || (size_t)written >= sizeof(fp)) continue;
         SKSEJson *j = skse_json_load_file(fp, NULL, 0u);
         if (j) {
             JCVal fv = jc_json_to_val_locked(j);

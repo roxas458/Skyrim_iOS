@@ -782,7 +782,9 @@ void rt_fallback(CPU *c, uint32_t a) {
         uint32_t fmt  = ARG(c, 1);
         uint32_t msg  = ARG(c, 2);
         if (clog && fmt && msg && strcmp(GSTR(fmt), "%s") == 0) {
-            snprintf((char *)(MEM + clog + 0x01u), 0x400u, "%s", GSTR(msg));
+            size_t len = strnlen(GSTR(msg), 0x3ffu);
+            memmove(MEM + clog + 1, GSTR(msg), len);
+            MEM[clog + 1 + len] = 0;
         }
         SETREG(c, R_EAX, 0u);
     } else {

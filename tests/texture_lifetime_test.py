@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as temp:
         str(root/'tests/texture_lifetime_test.c'),str(root/'macos/FNVDisplay.c'),
         *[str(host/(n+'.c')) for n in ['d3d9_null','gheap','com']],*LIBRARIES,'-o',str(binary)],check=True)
     failed=[]
-    for mode in ['bound-get-rebind','texture-stages','stream-index','render-target-depth']+([] if args.reference else ['shader-declaration']):
+    for mode in ['bound-get-rebind','texture-stages','stream-index','render-target-depth']+([] if args.reference else ['shader-declaration','user-memory']):
         result=subprocess.run([str(binary),mode],timeout=20)
         assert result.returncode != 125, 'Core-dump test setup failed: '+mode
         if result.returncode:failed.append(mode)

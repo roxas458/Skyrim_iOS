@@ -6,7 +6,6 @@
 #include <stdio.h>
 
 NSNotificationName const FNVSettingsDidChangeNotification = @"FNVSettingsDidChange";
-const BOOL FNVSettingsControllerDetectionWired = NO;
 
 // One prefix for everything this screen stores, so a defaults dump shows at a glance what
 // belongs to it and a reset can be as blunt as "remove every key that starts with this".
@@ -170,13 +169,6 @@ static CGFloat DefaultControlScale(void) {
     _steamCloudSyncCount = count; [self changedKey:KEY("steamCloudSyncCount") value:@(count)];
 }
 
-// The one place the three-way setting becomes a yes or a no.
-//
-// Automatic asks fnv_pad_connected(), which is what fnv_pad_physical_state() sets and what
-// the merged pad snapshot already treats as "a controller is present". Nothing on iOS calls
-// fnv_pad_physical_state yet, so today that is always 0 and Automatic is Always. Nothing is
-// invented here to fake a controller; when the GameController code lands this starts
-// returning NO for a connected pad and the setting does what its name says.
 - (BOOL)overlayWanted {
     switch (_controlsVisibility) {
     case FNVControlsAlways: return YES;

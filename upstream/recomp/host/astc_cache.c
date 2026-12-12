@@ -168,6 +168,12 @@ static int collect_bsas(const char *game_root, char *data_dir_out, size_t data_d
             arr = tmp;
         }
         arr[n].name = strdup(de->d_name);
+        if (!arr[n].name) {
+            for (size_t i = 0; i < n; i++) free(arr[i].name);
+            free(arr);
+            closedir(d);
+            return 0;
+        }
         arr[n].size = (uint64_t)st.st_size;
         n++;
     }
@@ -225,6 +231,7 @@ static int validate_header(int fd, uint64_t expected_fp, AstcCacheHeader *hdr_ou
     if (hdr.version != ASTC_CACHE_VERSION) return 0;
     if (expected_fp && hdr.fingerprint != expected_fp) return 0;
     if (hdr.table_slots == 0 || (hdr.table_slots & (hdr.table_slots - 1)) != 0) return 0;
+    if (hdr.entry_count >= hdr.table_slots) return 0;
     if (hdr.table_offset < sizeof(AstcCacheHeader)) return 0;
     if (hdr.table_slots > (UINT64_MAX - hdr.table_offset) / sizeof(AstcCacheSlot)) return 0;
     if (hdr.table_offset + hdr.table_slots * sizeof(AstcCacheSlot) > (uint64_t)st.st_size) return 0;
@@ -323,7 +330,8 @@ int astc_cache_lookup(int bc, const uint8_t *src, uint32_t pitch, uint32_t w, ui
 
     uint64_t idx = h0 & g_cache_mask;
     const AstcCacheSlot *hit = NULL;
-    for (;;) {
+    // A damaged index can lose every empty sentinel. A miss must terminate.
+    for (uint64_t probes = 0; probes <= g_cache_mask; probes++) {
         const AstcCacheSlot *s = &g_cache_slots[idx];
         if ((s->h0 | s->h1) == 0ULL) break;
         if (s->h0 == h0 && s->h1 == h1) {
@@ -553,6 +561,7 @@ static int process_dds_bytes(BuildWriter *bw_ctx, const uint8_t *dds, size_t len
     uint32_t width = rd32(dds + 16);
     uint32_t mip_count = rd32(dds + 28);
     if (mip_count == 0) mip_count = 1;
+    if (!width || !height || width > 16384 || height > 16384 || mip_count > 15) return 1;
     uint32_t pf_flags = rd32(dds + 80);
     if ((pf_flags & 0x4u) == 0) return 1; // not FourCC
     uint32_t fourcc = rd32(dds + 84);
@@ -699,19 +708,23 @@ static int collect_bsa_dds_records(FILE *fp, BsaFileRec **recs_out, size_t *coun
     for (uint32_t i = 0; i < file_count; i++) {
         const char *fname = (archive_flags & 0x2u) && npos < total_file_names_len ? (names + npos) : "";
         size_t slen = (archive_flags & 0x2u) && npos < total_file_names_len ? strnlen(fname, total_file_names_len - npos) : 0;
-        if (npos + slen < total_file_names_len) npos += slen + 1u;
+        if (archive_flags & 0x2u) {
+            if (npos + slen >= total_file_names_len) goto invalid_records;
+            npos += slen + 1u;
+        }
 
         // If archive has file names, filter cleanly to .dds files. Otherwise inspect records anyway.
         if (fname[0] && !ends_with_ci(fname, ".dds")) continue;
         if (rec_n == rec_cap) {
             rec_cap *= 2u;
             BsaFileRec *tmp = realloc(recs, rec_cap * sizeof(*recs));
-            if (!tmp) break;
+            if (!tmp) goto invalid_records;
             recs = tmp;
         }
         recs[rec_n].offset = raw_offsets[i];
         recs[rec_n].size = raw_sizes[i];
         recs[rec_n].name = fname[0] ? strdup(fname) : strdup("texture.dds");
+        if (!recs[rec_n].name) goto invalid_records;
         rec_n++;
     }
 
@@ -723,6 +736,14 @@ static int collect_bsa_dds_records(FILE *fp, BsaFileRec **recs_out, size_t *coun
     *default_compressed_out = (archive_flags & 0x4u) != 0;
     *flags_out = archive_flags;
     return 1;
+
+invalid_records:
+    for (size_t i = 0; i < rec_n; i++) free(recs[i].name);
+    free(recs);
+    free(names);
+    free(raw_sizes);
+    free(raw_offsets);
+    return 0;
 }
 
 typedef struct {
@@ -738,19 +759,22 @@ static void scan_loose_dds(const char *dir_path, FileList *fl) {
     while ((de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.') continue;
         char full[1280];
-        snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        int written = snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        if (written < 0 || (size_t)written >= sizeof full) continue;
         struct stat st;
-        if (stat(full, &st) != 0) continue;
+        if (lstat(full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
             scan_loose_dds(full, fl);
         } else if (S_ISREG(st.st_mode) && ends_with_ci(de->d_name, ".dds")) {
             if (fl->count == fl->cap) {
-                fl->cap = fl->cap ? fl->cap * 2u : 64u;
-                char **tmp = realloc(fl->paths, fl->cap * sizeof(*fl->paths));
+                size_t cap = fl->cap ? fl->cap * 2u : 64u;
+                char **tmp = realloc(fl->paths, cap * sizeof(*fl->paths));
                 if (!tmp) continue;
                 fl->paths = tmp;
+                fl->cap = cap;
             }
-            fl->paths[fl->count++] = strdup(full);
+            char *path = strdup(full);
+            if (path) fl->paths[fl->count++] = path;
         }
     }
     closedir(d);
@@ -811,6 +835,11 @@ int astc_cache_build(const char *game_root,
     } OpenBsa;
 
     OpenBsa *open_bsas = calloc(n_bsas, sizeof(*open_bsas));
+    if (!open_bsas) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "Unable to allocate archive list.");
+        free_bsas(bsas, n_bsas);
+        return 0;
+    }
     uint32_t total_dds = 0;
     for (size_t i = 0; i < n_bsas; i++) {
         char bsa_path[1280];
@@ -890,13 +919,19 @@ int astc_cache_build(const char *game_root,
     pthread_cond_init(&pool.cv_job, NULL);
     pthread_cond_init(&pool.cv_done, NULL);
     pthread_t workers[BUILD_WORKERS];
-    for (int w = 0; w < BUILD_WORKERS; w++) pthread_create(&workers[w], NULL, pool_worker, &pool);
+    int worker_count = 0;
+    while (worker_count < BUILD_WORKERS) {
+        if (pthread_create(&workers[worker_count], NULL, pool_worker, &pool) != 0) break;
+        worker_count++;
+    }
 
     BuildWriter bw = {0};
     bw.fp = out;
     bw.write_offset = sizeof(AstcCacheHeader);
     bw.map = &map;
-    bw.pool = &pool;
+    // With no workers a condition wait would never finish. The scalar path
+    // produces the same blocks and can still honor cancellation between files.
+    bw.pool = worker_count ? &pool : NULL;
 
     uint8_t *raw_buf = NULL, *uncomp_buf = NULL;
     size_t raw_cap = 0, uncomp_cap = 0;
@@ -1007,6 +1042,10 @@ int astc_cache_build(const char *game_root,
         }
     }
 
+    if (cancel_flag && __atomic_load_n(cancel_flag, __ATOMIC_RELAXED)) {
+        snprintf(bw.err, sizeof(bw.err), "Cancelled.");
+        ok = 0;
+    }
     if (ok) {
         uint64_t table_offset = bw.write_offset;
         size_t table_bytes = map.cap * sizeof(AstcCacheSlot);
@@ -1046,7 +1085,7 @@ int astc_cache_build(const char *game_root,
     pool.shutdown = 1;
     pthread_cond_broadcast(&pool.cv_job);
     pthread_mutex_unlock(&pool.mu);
-    for (int w = 0; w < BUILD_WORKERS; w++) pthread_join(workers[w], NULL);
+    for (int w = 0; w < worker_count; w++) pthread_join(workers[w], NULL);
     pthread_mutex_destroy(&pool.mu);
     pthread_cond_destroy(&pool.cv_job);
     pthread_cond_destroy(&pool.cv_done);

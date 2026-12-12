@@ -41,5 +41,13 @@ int main(void) {
     struct timespec delay={.tv_sec=0,.tv_nsec=150000000};
     while(nanosleep(&delay,&delay)!=0){}
     fnv_pad_snapshot(&state);assert(!state.buttons);
+    fnv_pad_look(0.7f,0.2f); fnv_pad_snapshot(&state);
+    assert(state.rx && state.ry); seq=state.packet;
+    delay=(struct timespec){.tv_nsec=180000000};
+    while(nanosleep(&delay,&delay)!=0){}
+    fnv_pad_snapshot(&state);
+    assert(!state.rx && !state.ry && seq!=state.packet);
+    seq=state.packet; fnv_pad_snapshot(&state); assert(seq==state.packet);
+    puts("PASS: stale camera release changes the XInput packet once");
     puts("PASS: touch reset, physical input, bounded digital tap delivery and cancellation");
 }

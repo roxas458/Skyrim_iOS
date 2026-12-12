@@ -414,11 +414,11 @@ owner's file, and the copy is that file.
 
 ## On-screen controls: Always / Automatic / Never
 
-Never hides the overlay and it stops taking touches. Automatic means "unless a gamepad is
-connected" and reads `fnv_pad_connected()`. Nothing on iOS calls `fnv_pad_physical_state`
-yet, so that is always 0 and **Automatic currently behaves like Always**; the screen says
-so. When the GameController wiring lands Automatic starts working with no change here; flip
-`FNVSettingsControllerDetectionWired` so the wording follows.
+Always keeps touch input available alongside an extended gamepad. Automatic
+hides the overlay while a supported controller is connected. Never hides it
+even after disconnect. The in-menu Settings button stays available. Disconnecting
+or leaving the foreground releases physical input. Resume samples the controller
+again. Verify pairing, backgrounding and reconnect on a physical iPhone.
 
 With the overlay hidden, the keyboard that comes up by itself for a text field probably does not
 come up either: the overlay is what takes focus for it, and a hidden view is not given focus,

@@ -1,3 +1,13 @@
+# Current iOS fork
+
+Run `bash tests/run_ios_portable.sh` to exercise C, Python and local fixtures for the current tree. The test compiles the iOS probe against the null renderer. GPU work, UIKit, signing, APFS semantics on Linux and gameplay are outside this run. The file test uses a case-sensitive temporary directory on Linux and keeps its disk-image test on macOS.
+
+Run `bash tests/run_portable.sh media` and `bash tests/run_portable.sh texture` for additional coverage. The media suite invokes the current input and display tests. Two older Python wrappers referenced by the original runner are absent from this fork.
+
+The old comparison commits are missing from this repository. Local runners identify each unavailable comparison with `SKIP` and continue to test current behavior. Use `REQUIRE_REFERENCE=1` to require historical fixtures. The media and texture suites also require them with `CI=true`. The standalone synchronization test always runs the current implementation and its diagnostic assertions when the historical object is missing. It supports the same explicit strict flag.
+
+The original plan below describes upstream history. Its record counts and workflow assumptions do not establish parity for the current fork.
+
 # Native CI runner split
 
 `media.yml`, `media-repair.yml`, and `texture.yml` run their portable regression

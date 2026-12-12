@@ -103,7 +103,8 @@ static void mu_list_dir(PapyrusCtx *ctx, int want_dirs) {
         while ((de = readdir(dp)) != NULL) {
             if (de->d_name[0] == '.') continue;
             char full[1600];
-            snprintf(full, sizeof(full), "%s/%s", candidates[c], de->d_name);
+            int written = snprintf(full, sizeof(full), "%s/%s", candidates[c], de->d_name);
+            if (written < 0 || (size_t)written >= sizeof(full)) continue;
             struct stat st;
             if (stat(full, &st) != 0) continue;
             if (want_dirs ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) continue;

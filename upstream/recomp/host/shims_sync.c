@@ -610,7 +610,9 @@ static void *thread_main(void *p) {
     ThreadStart *ts = p;
     current_thread=ts;
     pthread_cleanup_push(thread_finished,ts);
+#ifdef __APPLE__
     if (!getenv("FNV_NO_QOS")) pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);   // game workers
+#endif
     pthread_mutex_lock(&ts->obj->m);                      // CREATE_SUSPENDED: wait for ResumeThread
     while (ts->obj->suspend > 0) pthread_cond_wait(&ts->obj->cv, &ts->obj->m);
     pthread_mutex_unlock(&ts->obj->m);

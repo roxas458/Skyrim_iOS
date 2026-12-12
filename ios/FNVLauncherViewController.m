@@ -44,8 +44,12 @@ FNVLauncherGameState FNVLauncherInspectGameRoot(NSURL *gameRoot,
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *esmURL = [gameRoot URLByAppendingPathComponent:@"Data/Skyrim.esm"];
     NSURL *exeURL = [gameRoot URLByAppendingPathComponent:@"TESV.exe"];
-    BOOL hasESM = [fm fileExistsAtPath:esmURL.path];
-    BOOL hasExe = [fm fileExistsAtPath:exeURL.path];
+    NSDictionary *esm = [fm attributesOfItemAtPath:esmURL.path error:NULL];
+    NSDictionary *exe = [fm attributesOfItemAtPath:exeURL.path error:NULL];
+    BOOL hasESM = [esm.fileType isEqualToString:NSFileTypeRegular] && esm.fileSize > 0 &&
+                  [fm isReadableFileAtPath:esmURL.path];
+    BOOL hasExe = [exe.fileType isEqualToString:NSFileTypeRegular] && exe.fileSize > 0 &&
+                  [fm isReadableFileAtPath:exeURL.path];
     if (!hasESM || !hasExe) {
         if (outDetail) {
             *outDetail = @"Skyrim game files were not found in Documents/Skyrim.";
@@ -253,10 +257,10 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     NSString *item = name ? [NSString stringWithUTF8String:name] : @"";
     dispatch_async(dispatch_get_main_queue(), ^{
         FNVLauncherViewController *vc = weakVC;
-        if (!vc || !vc.astcBuilding) return;
+        if (!vc || !vc.astcBuilding || vc.astcSkipped) return;
         float frac = total > 0 ? (float)done / (float)total : 0.0f;
         vc.astcProgressView.progress = MIN(1.0f, MAX(0.0f, frac));
-        vc.astcStatusLabel.text = [NSString stringWithFormat:@"Optimizing textures for this iPad (%u / %u)...", done, total];
+        vc.astcStatusLabel.text = [NSString stringWithFormat:@"Optimizing textures for this device (%u / %u)...", done, total];
         vc.astcDetailLabel.text = item;
     });
 }
@@ -271,13 +275,13 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
         _expectedExeSHA256 = [expectedSHA256 copy];
         _prepareCallback = [prepareCallback copy];
         _playCallback = [playCallback copy];
-        _gameState = FNVLauncherInspectGameRoot(gameRoot, expectedSHA256, NULL);
+        _gameState = FNVLauncherGameStateMissingGame; // inspected once in viewDidLoad
     }
     return self;
 }
 
 - (void)dealloc {
-    _astcCancelFlag = 1;
+    __atomic_store_n(&_astcCancelFlag, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self stopQRPolling];
@@ -616,7 +620,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     if (self.isMovingFromParentViewController || self.isBeingDismissed) {
-        _astcCancelFlag = 1;
+        __atomic_store_n(&_astcCancelFlag, 1, __ATOMIC_RELAXED);
         __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
         UIApplication.sharedApplication.idleTimerDisabled = NO;
         [self clearSensitiveInputs];
@@ -1172,6 +1176,8 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 #pragma mark - Ready Actions
 
 - (void)playTapped {
+    if (self.gameState != FNVLauncherGameStateReady || self.steamSetupActive ||
+        self.astcBuilding || self.shaderBuilding || self.unpackingInFlight || self.downloader) return;
     if (self.playCallback) self.playCallback();
 }
 
@@ -1263,54 +1269,47 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 }
 
 - (void)skipAstcTapped {
+    // The worker still owns the cache until its completion callback. Keep
+    // Play and the next optimization blocked while cancellation drains.
     if (self.astcBuilding) {
-        _astcCancelFlag = 1;
         self.astcSkipped = YES;
-        self.astcBuilding = NO;
-        UIApplication.sharedApplication.idleTimerDisabled = NO;
-        [self maybeStartShaderOptimization];
+        __atomic_store_n(&_astcCancelFlag, 1, __ATOMIC_RELAXED);
     } else if (self.shaderBuilding) {
-        __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
         self.shaderSkipped = YES;
-        self.shaderBuilding = NO;
-        UIApplication.sharedApplication.idleTimerDisabled = NO;
-    }
-    [self updateFooterSummary];
-    [self applyVisibleUIForState];
+        __atomic_store_n(&_shaderCancelFlag, 1, __ATOMIC_RELAXED);
+    } else return;
+    self.astcSkipButton.enabled = NO;
+    self.astcStatusLabel.text = @"Stopping optimization…";
 }
 
 - (void)startASTCOptimization {
     if (self.astcBuilding) return;
-    _astcCancelFlag = 0;
+    __atomic_store_n(&_astcCancelFlag, 0, __ATOMIC_RELAXED);
     self.astcBuilding = YES;
+    self.astcSkipButton.enabled = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.astcTitleLabel.text = @"Optimizing Textures";
     self.astcProgressView.progress = 0.0f;
-    self.astcStatusLabel.text = @"Optimizing textures for this iPad (one-time)...";
+    self.astcStatusLabel.text = @"Optimizing textures for this device (one-time)...";
     self.astcDetailLabel.text = @"Scanning BSA archives...";
     [self applyVisibleUIForState];
 
     NSURL *root = self.gameRoot;
-    FNVAstcProgressBox *box = (FNVAstcProgressBox *)calloc(1, sizeof(FNVAstcProgressBox));
-    box->vc = self;
-    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // astc_cache_build calls progress synchronously and joins its workers.
+        // Retain the controller for the full lifetime of the cancel flag.
+        FNVAstcProgressBox box = { .vc = self };
         char errBuf[256] = {0};
-        volatile int dummyCancel = 0;
-        FNVLauncherViewController *strongInit = weakSelf;
-        volatile int *cancelPtr = strongInit ? &strongInit->_astcCancelFlag : &dummyCancel;
-        int ok = astc_cache_build(root.fileSystemRepresentation, cancelPtr, FNVLauncherAstcProgress, box, errBuf, sizeof(errBuf));
+        int ok = astc_cache_build(root.fileSystemRepresentation, &self->_astcCancelFlag,
+                                  FNVLauncherAstcProgress, &box, errBuf, sizeof(errBuf));
         NSString *errMsg = (!ok && errBuf[0]) ? [NSString stringWithUTF8String:errBuf] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            box->vc = nil;
-            free(box);
-            FNVLauncherViewController *s = weakSelf;
-            if (!s) return;
+            FNVLauncherViewController *s = self;
             s.astcBuilding = NO;
             UIApplication.sharedApplication.idleTimerDisabled = NO;
             if (!ok) {
                 s.astcSkipped = YES;
-                if (errMsg.length && !s->_astcCancelFlag) {
+                if (errMsg.length && !__atomic_load_n(&s->_astcCancelFlag, __ATOMIC_RELAXED)) {
                     NSLog(@"[launcher] ASTC optimization skipped: %@", errMsg);
                 }
             }
@@ -1332,6 +1331,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     if (self.shaderBuilding) return;
     __atomic_store_n(&_shaderCancelFlag, 0, __ATOMIC_RELAXED);
     self.shaderBuilding = YES;
+    self.astcSkipButton.enabled = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.astcTitleLabel.text = @"Optimizing Shaders";
     self.astcProgressView.progress = 0.0f;
@@ -1347,7 +1347,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
             (void)compiled;
             dispatch_async(dispatch_get_main_queue(), ^{
                 FNVLauncherViewController *s = weakSelf;
-                if (!s || !s.shaderBuilding) return;
+                if (!s || !s.shaderBuilding || s.shaderSkipped) return;
                 float frac = total > 0 ? (float)done / (float)total : 0.0f;
                 s.astcProgressView.progress = MIN(1.0f, MAX(0.0f, frac));
                 s.astcStatusLabel.text = total > 0

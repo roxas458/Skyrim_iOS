@@ -1,6 +1,10 @@
 // Guest-address -> host-function dispatch, plus the platform pieces generated code calls.
+#ifdef __APPLE__
 #include <mach/mach_time.h>
 #include <os/lock.h>
+#else
+#include <time.h>
+#endif
 #include <stdlib.h>
 #include <pthread.h>
 #include "rt.h"
@@ -73,7 +77,15 @@ void rt_calltrace_dump(void) {
 #endif
 }
 
-uint64_t rt_rdtsc(void) { return mach_absolute_time(); }
+uint64_t rt_rdtsc(void) {
+#ifdef __APPLE__
+    return mach_absolute_time();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+#endif
+}
 
 // Report a plain SSE2-capable x86 (what the game's 2010 feature checks look for).
 void rt_cpuid(CPU *c) {
@@ -87,9 +99,15 @@ void rt_cpuid(CPU *c) {
 }
 
 // global lock for x86 LOCK-prefixed read-modify-write instructions
+#ifdef __APPLE__
 static os_unfair_lock lock_prefix = OS_UNFAIR_LOCK_INIT;
 void rt_lock(void) { os_unfair_lock_lock(&lock_prefix); }
 void rt_unlock(void) { os_unfair_lock_unlock(&lock_prefix); }
+#else
+static pthread_mutex_t lock_prefix = PTHREAD_MUTEX_INITIALIZER;
+void rt_lock(void) { pthread_mutex_lock(&lock_prefix); }
+void rt_unlock(void) { pthread_mutex_unlock(&lock_prefix); }
+#endif
 
 #ifdef RT_X87CHECK
 #include <stdio.h>
