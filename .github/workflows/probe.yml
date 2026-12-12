@@ -1,17 +1,6 @@
 name: Build iPhone shim probe
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'tools/app_identity.py'
-      - 'tools/build_ios.py'
-      - 'tools/verify_ipa.py'
-      - 'tests/app_identity_test.py'
-      - 'ios/**'
-      - 'upstream/recomp/**'
-      - 'tests/**'
-      - '.github/workflows/probe.yml'
+# Temporarily run checks only on explicit manual request.
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

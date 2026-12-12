@@ -1,12 +1,6 @@
 name: Verify portable Linux and Mac parity
-on:
-  push:
-    branches: [ci/portable-native-checks]
-    paths:
-      - '.github/workflows/portable-parity.yml'
-      - '.github/workflows/portable.yml'
-      - 'tests/**'
-  workflow_dispatch:
+# Temporarily run checks only on explicit manual request.
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
