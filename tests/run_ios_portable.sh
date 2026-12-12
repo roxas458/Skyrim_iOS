@@ -23,6 +23,6 @@ strip_flag=-Wl,--gc-sections
 if [[ $(uname -s) == Darwin ]]; then strip_flag=-Wl,-dead_strip; fi
 cc "${flags[@]}" -ffunction-sections -fdata-sections tests/ios_loader_test.c "$strip_flag" -o "$tmp/loader"
 "$tmp/loader" "$tmp/fixture.bin"
-for test in sync_shims file_shims_case app_identity ios_build_inputs probe_runtime astc_pool skse world_state load_screen_host text_entry inline_atomics sse_callother startup_gate; do
+for test in sync_shims file_shims_case app_identity ios_build_inputs codec_fallback probe_runtime astc_pool skse world_state load_screen_host text_entry inline_atomics sse_callother startup_gate; do
     python3 "tests/${test}_test.py"
 done

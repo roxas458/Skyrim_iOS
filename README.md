@@ -130,7 +130,9 @@ Requires an **Apple Silicon Mac** with **Xcode** (iOS SDK) and your own copy of 
 Use the exact compatible executable for the generated sources. The local translation cache is keyed by the first 12 hex digits of its SHA-256. If using the existing Mac installer to produce the cache, use a **working copy** of your files. The installer moves the game into the Mac application bundle and normally deletes its build cache. Its `--keep-cache` option preserves the translation (see [Mac build notes](docs/MACOS-PORT.md)). For an existing translation, point `SKYRIM_GENERATED` at the directory containing `table.c`, `stubs.c` and `tu_*.c`, and `SKYRIM_EXE` at the matching executable. Keep those inputs private.
 
 ```sh
-python3 tools/build_codecs.py ios --out deps/codecs-ios
+# Use the verified public codec archive, or build from source with
+# python3 tools/build_codecs.py ios --out deps/codecs-ios
+python3 tools/fetch_codecs.py ios --out deps/codecs-ios/prefix
 scripts/build-ios.sh --check-only                   # validate local inputs without invoking Xcode
 scripts/build-ios.sh                                # build and verify unsigned build/Skyrim_iOS.ipa
 ```
