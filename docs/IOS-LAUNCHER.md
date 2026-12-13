@@ -1,8 +1,6 @@
 # iOS Launcher & Native Steam Downloader
 
-**Feature Branch**: `feat/ios-launcher` (merged into `main`)
-
-An iOS/iPadOS (and Mac Catalyst) pre-game launcher presented at app launch before starting Skyrim (`TESV.exe` 1.9.32.0.8, 32-bit LE). It detects whether the game files are already present in `Documents/Skyrim` (or `$SKYRIM_ROOT`), provides pre-launch Graphics Settings (all restart-required graphics controls moved out of the in-game Settings sheet), includes a Mods placeholder sheet, displays atmospheric Nordic artwork, and—when the game is absent—signs into Steam via QR code, verifies Skyrim (2011, AppID `72850`) ownership, downloads the game directly from Steam CDN, and unpacks SteamStub Variant 2.1 DRM natively in-app.
+The iOS, iPadOS and Catalyst launcher checks `Documents/Skyrim` or `$SKYRIM_ROOT` before starting the game. It supports a local installation and Steam setup for owners of Skyrim (2011, AppID `72850`). Setup and the ready menu scroll independently on compact screens.
 
 ---
 
@@ -10,7 +8,7 @@ An iOS/iPadOS (and Mac Catalyst) pre-game launcher presented at app launch befor
 
 | File | Purpose |
 |---|---|
-| [ios/FNVLauncherViewController.h](../ios/FNVLauncherViewController.h), [ios/FNVLauncherViewController.m](../ios/FNVLauncherViewController.m) | Landscape launcher UI, `FNVLauncherInspectGameRoot`, `FNVQRCodeImageForString`, Mods placeholder modal, QR login / ownership / download state machine |
+| [ios/FNVLauncherViewController.h](../ios/FNVLauncherViewController.h), [ios/FNVLauncherViewController.m](../ios/FNVLauncherViewController.m) | Landscape launcher UI, `FNVLauncherInspectGameRoot`, `FNVQRCodeImageForString`, ready menu and management sheets, QR login / ownership / download state machine |
 | [ios/Assets/LauncherBackground.jpg](../ios/Assets/LauncherBackground.jpg) | 1264×848 Nordic twilight mountain/ruins artwork rendered full-bleed behind a directional dark scrim |
 | [ios/FNVApp.m](../ios/FNVApp.m) | Launches `FNVLauncherViewController` at scene connection, prepares `UserDocuments` (`plugins.txt`, INIs), transitions into `GameViewController` on Play, guards lifecycle callbacks on `gameStarted` |
 | [ios/FNVSettingsViewController.h](../ios/FNVSettingsViewController.h), [ios/FNVSettingsViewController.m](../ios/FNVSettingsViewController.m) | Mode split: `FNVSettingsModeLauncher` (pre-launch graphics) vs `FNVSettingsModeInGame` (live settings only) |
@@ -39,18 +37,23 @@ An iOS/iPadOS (and Mac Catalyst) pre-game launcher presented at app launch befor
    - If `SKYRIM_SKIP_LAUNCHER=1` AND `FNVLauncherInspectGameRoot(...) == FNVLauncherGameStateReady`, the app skips the launcher UI and launches immediately (for automated profiling or unattended Catalyst runs).
    - Otherwise, if the game is already `Ready`, it runs `FNVPrepareGameDirectory` + `FNVSettingsPrepareLauncher` so INI files and Low+Half initial defaults exist before opening Graphics Settings, then presents `FNVLauncherViewController`.
 3. `FNVApp.m` gates touch resets, audio/media activation (`fnv_media_active`), key releases, and `d3d_save_pipeline_cache()` in `sceneWillResignActive:`, `sceneDidEnterBackground:`, and `sceneDidBecomeActive:` behind `self.gameStarted` so backgrounding during QR login or a multi-gigabyte Steam download never touches uninitialized game/Metal state. `setActive(YES/NO)` stays unconditional so `fnv_wait_active()` still tracks foreground state accurately.
-4. When the player taps **Play**, `[App launchGame]` cross-dissolves (`0.25s`) from `FNVLauncherViewController` to `GameViewController` (`MetalView` + `FNVGameplayTouchView` + `FNVSettingsCoordinator`), `chdir`s to `gameRoot`, sets `SKYRIM_ROOT`/`FNV_ROOT`, runs `FNVSettingsConfigureDisplay` (writing the final `iSize W`/`iSize H` to `SkyrimPrefs.ini` and capturing `launchRenderScalePct` + `gameGraphics` launch snapshot), starts `fnv_audio_start()`, and spawns the 8 MB game thread executing `fnv_run_game`.
+4. **Play** rechecks the installation off the UI thread, pauses incoming Cloud replacements and attempts a backup of the latest valid save. After the final mod selection, an incomplete VFS mount returns an error to the launcher. On success the app cross-dissolves (`0.25s`) from `FNVLauncherViewController` to `GameViewController` (`MetalView` + `FNVGameplayTouchView` + `FNVSettingsCoordinator`), `chdir`s to `gameRoot`, sets `SKYRIM_ROOT`/`FNV_ROOT`, runs `FNVSettingsConfigureDisplay` (writing the final `iSize W`/`iSize H` to `SkyrimPrefs.ini` and capturing `launchRenderScalePct` + `gameGraphics` launch snapshot), starts `fnv_audio_start()`, and spawns the 8 MB game thread executing `fnv_run_game`.
 
 ### Game Detection States (`FNVLauncherInspectGameRoot`)
 
-- **`FNVLauncherGameStateReady`**: Both `Data/Skyrim.esm` and `TESV.exe` exist, `TESV.exe` has no `.bind` section, and (when `FNVExecutableSHA256` is set in `Info.plist`) its SHA-256 matches. Shows the main menu: **Play**, **Graphics Settings**, **Mods**, and a status footer displaying the active preset and render scale %.
+- **`FNVLauncherGameStateReady`**: Both `Data/Skyrim.esm` and `TESV.exe` are nonempty, readable regular files, `TESV.exe` has no `.bind` section, and (when `FNVExecutableSHA256` is set in `Info.plist`) its SHA-256 matches. The ready menu and status footer are visible.
 - **`FNVLauncherGameStateMissingGame`**: Either `Data/Skyrim.esm` or `TESV.exe` is missing. Automatically enters the Steam QR setup card on the right while keeping step-by-step instructions and **Recheck Folder** on the left (for USB / Files-app sideloading).
 - **`FNVLauncherGameStateNeedsUnpack`**: `TESV.exe` is present but still contains a `.bind` section (SteamStub DRM, e.g. from a user copying Steam files manually). The launcher automatically backs up `TESV.exe` to `TESV.exe.og`, runs `fnv_steamstub_unpack_file` on a background queue, atomically replaces `TESV.exe`, and transitions to `Ready`.
 - **`FNVLauncherGameStateHashMismatch`**: `TESV.exe` is unpacked but its SHA-256 differs from `FNVExecutableSHA256`. Offers **Recheck Folder** and **Download from Steam**.
 
-### Mods Placeholder
+### Ready menu
 
-Tapping **Mods** opens a form sheet (`FNVModsPlaceholderViewController`) noting that the Mod Browser & Load Order Organizer are coming in a future update, and lists `.esm` and `.esp` files currently found in `<gameRoot>/Data/` (masters before plugins, official DLC order first) in read-only mode.
+- **Play** starts the guarded sequence above. **Settings** opens the pre-launch configuration.
+- **Game Files** checks the executable against the build and reads standard master and archive headers. It offers **Recheck Folder**. A plausible header does not guarantee that the full asset payload is intact.
+- **Save Manager** supports export, import, manual backups and restore to a new name. See [Updating](INSTALL.md#updating) for companion files and backup locations.
+- **Mod Manager** opens the organizer for archives, priority, plugins, dependencies and file conflicts. Changes are mounted at Play.
+- **Performance** shows power and thermal state with the 30 and 60 FPS options.
+- **Support** offers troubleshooting and the issue tracker. **About** shows build information, credits and a source link. No log is uploaded automatically.
 
 ### Background Artwork & QR Rendering
 
