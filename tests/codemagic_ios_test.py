@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -28,6 +29,45 @@ def context(url=URL, extra=None, **env):
 
 
 class CodemagicTests(unittest.TestCase):
+    def test_signed_mirror_is_bound_to_commit_and_ciphertext(self):
+        primary = f'https://raw.githubusercontent.com/user/repo/{REV}/input.bin?token=test'
+        mirror = f'https://codeload.github.com/user/repo/legacy.zip/{REV}?token=other'
+        data = b'encrypted' * 8
+        extra = dict(key=base64.b64encode(b'k' * 32).decode(),
+                     sealed_sha256=hashlib.sha256(data).hexdigest(), mirror=mirror)
+        src = cm.build_context(context(primary, extra))[1]
+        self.assertEqual(src.mirror, mirror)
+        for bad in [mirror.replace(REV, 'main'), mirror.replace('repo', 'other'),
+                    mirror.replace('codeload', 'other'), mirror + '\nfoo', mirror.split('?')[0]]:
+            with self.assertRaises(ValueError):
+                cm.build_context(context(primary, dict(extra, mirror=bad)))
+        with tempfile.TemporaryDirectory() as d, patch.object(cm, 'fetch'):
+            sealed = Path(d) / 'input.bin'
+            for name, value in [('other/input.bin', data), ('repo/../input.bin', data),
+                                ('repo/input.bin', b'x' * 60), ('repo/input.bin', data)]:
+                with zipfile.ZipFile(Path(d) / 'mirror.zip', 'w') as archive:
+                    archive.writestr('repo/', b'')
+                    archive.writestr(name, value)
+                if name != 'repo/input.bin' or value != data:
+                    with self.assertRaises(ValueError):
+                        cm.download_mirror(src, sealed)
+                else:
+                    cm.download_mirror(src, sealed)
+                    self.assertEqual(sealed.read_bytes(), data)
+
+    def test_mirror_used_only_for_transport_errors(self):
+        src = cm.Sealed('private', b'k' * 32, SHA, 'mirror')
+        with tempfile.TemporaryDirectory() as d, patch.object(cm, 'download') as get, \
+                patch.object(cm, 'download_mirror', side_effect=ValueError('mirror called')) as mirror:
+            archive = Path(d) / 'archive.zip'
+            get.side_effect = ValueError('digest')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                cm.retrieve(src, archive, SHA)
+            mirror.assert_not_called()
+            get.side_effect = cm.DownloadError('HTTP 404')
+            with self.assertRaisesRegex(ValueError, 'mirror called'), patch('builtins.print'):
+                cm.retrieve(src, archive, SHA)
+
     def test_require_encryption_and_pinned_commit_for_raw_file(self):
         url = f'https://raw.githubusercontent.com/user/repo/{REV}/input.bin?token=test'
         extra = dict(key=base64.b64encode(b'k' * 32).decode(), sealed_sha256=SHA)

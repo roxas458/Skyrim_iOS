@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,9 +28,20 @@ class Sealed(NamedTuple):
     url: str
     key: bytes
     sha256: str
+    mirror: str = ''
 
     def __repr__(self):
         return 'Sealed(<private>)'
+
+
+class DownloadError(ValueError):
+    """Network failure without URL, headers or response contents."""
+
+
+def valid_url(url):
+    address = urlsplit(url)
+    return (address.scheme == 'https' and address.query and not address.fragment
+            and url.isascii() and not re.search(r'[\x00-\x20\x7f"\\]', url))
 
 
 def build_context(env):
@@ -42,19 +54,24 @@ def build_context(env):
         record = json.loads(base64.b64decode(encoded, validate=True))
         url, archive_sha, exe_sha = (record[k] for k in ('url', 'sha256', 'executable_sha256'))
         address = urlsplit(url)
-        valid = (address.scheme == 'https' and
-                 address.query and not address.fragment and url.isascii() and
-                 not re.search(r'[\x00-\x20\x7f"\\]', url) and
+        valid = (valid_url(url) and
                  all(re.fullmatch('[a-f0-9]{64}', sha) for sha in (archive_sha, exe_sha)))
         if address.netloc == 'raw.githubusercontent.com':
             key = base64.b64decode(record['key'], validate=True)
             sealed_sha = record['sealed_sha256']
             valid = (valid and len(key) == 32 and re.fullmatch('[a-f0-9]{64}', sealed_sha)
                      and re.fullmatch(r'/[\w.-]+/[\w.-]+/[0-9a-f]{40}/input\.bin', address.path))
-            url = Sealed(url, key, sealed_sha)
+            mirror = record.get('mirror', '')
+            if mirror:
+                # GitHub's archive must contain the same pinned revision as the raw file.
+                repo, commit, _ = address.path.rsplit('/', 2)
+                fallback = urlsplit(mirror)
+                valid = (valid and valid_url(mirror) and fallback.netloc == 'codeload.github.com'
+                         and fallback.path == f'{repo}/legacy.zip/{commit}')
+            url = Sealed(url, key, sealed_sha, mirror)
         else:
             valid = (valid and address.netloc in ASSET_HOSTS and 'key' not in record
-                     and 'sealed_sha256' not in record)
+                     and 'sealed_sha256' not in record and 'mirror' not in record)
     except (ValueError, KeyError, TypeError, AttributeError):
         valid = False
     if not valid:
@@ -62,17 +79,40 @@ def build_context(env):
     return number, url, archive_sha, exe_sha
 
 
-def download(url, archive, expected):
+def fetch(url, archive):
     # A signed URL grants temporary access. Keep it out of process arguments,
     # environment snapshots, logs, receipts, and any subsequent subprocess.
     result = subprocess.run(
         ['curl', '-q', '--config', '-', '--proto', '=https', '--fail', '--silent',
-         '--max-time', '480', '--max-filesize', str(2 * 1024**3), '--output', str(archive)],
-        input=f'url = "{url}"\n', text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+         '--max-time', '480', '--max-filesize', str(2 * 1024**3), '--output', str(archive),
+         '--write-out', '%{http_code}'],
+        input=f'url = "{url}"\n', text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if result.returncode or not archive.is_file():
-        raise ValueError('Private download failed. Check expiry of the signed asset URL.')
+        status = result.stdout if re.fullmatch('[0-9]{3}', result.stdout or '') else 'unknown'
+        raise DownloadError(f'Private download failed (curl {result.returncode}, HTTP {status})')
+
+
+def download(url, archive, expected):
+    fetch(url, archive)
     if digest(archive) != expected:
         raise ValueError('Private archive SHA-256 mismatch')
+
+
+def download_mirror(source, sealed):
+    wrapper = sealed.with_name('mirror.zip')
+    fetch(source.mirror, wrapper)
+    with zipfile.ZipFile(wrapper) as z:
+        members = z.infolist()
+        if not (len(members) == 2 and members[0].is_dir()
+                and re.fullmatch(r'[\w.-]+/', members[0].filename)
+                and members[1].filename == members[0].filename + 'input.bin'
+                and 28 < members[1].file_size <= 100 * 1024**2):
+            raise ValueError('Invalid encrypted input archive layout')
+        # Never use a path from the archive as a filesystem destination.
+        with z.open(members[1]) as src, sealed.open('wb') as out:
+            shutil.copyfileobj(src, out)
+    if digest(sealed) != source.sha256:
+        raise ValueError('Encrypted input SHA-256 mismatch')
 
 
 def retrieve(source, archive, expected):
@@ -80,7 +120,13 @@ def retrieve(source, archive, expected):
         return download(source, archive, expected)
     with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
         sealed = Path(tmp) / 'input.bin'
-        download(source.url, sealed, source.sha256)
+        try:
+            download(source.url, sealed, source.sha256)
+        except DownloadError as exc:
+            if not source.mirror:
+                raise
+            print(exc, 'Trying the same commit via the signed GitHub archive.')
+            download_mirror(source, sealed)
         # CryptoKit authenticates the AES-GCM tag before writing any plaintext.
         result = subprocess.run(
             ['xcrun', 'swift', TOOLS / 'unseal.swift', sealed, archive],
