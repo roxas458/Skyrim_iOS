@@ -377,21 +377,24 @@ static NSString *FormatByteCount(uint64_t bytes) {
 }
 
 - (UIButton *)makeToolbarPillWithTitle:(NSString *)title symbol:(NSString *)sym gold:(BOOL)gold action:(SEL)action {
+    BOOL compact = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone);
     UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
     cfg.title = title;
     if (sym.length) cfg.image = [UIImage systemImageNamed:sym];
-    cfg.imagePadding = 5;
+    cfg.imagePadding = compact ? 4 : 5;
     cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
     cfg.baseBackgroundColor = gold ? MO2GoldColor() : MO2SurfaceColor();
     cfg.baseForegroundColor = gold ? UIColor.blackColor : UIColor.whiteColor;
-    cfg.contentInsets = NSDirectionalEdgeInsetsMake(6, 10, 6, 10);
+    cfg.contentInsets = compact ? NSDirectionalEdgeInsetsMake(4, 8, 4, 8) : NSDirectionalEdgeInsetsMake(6, 10, 6, 10);
     cfg.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attrs) {
         NSMutableDictionary *d = [attrs mutableCopy];
-        d[NSFontAttributeName] = [UIFont systemFontOfSize:13 weight:(gold ? UIFontWeightBold : UIFontWeightSemibold)];
+        d[NSFontAttributeName] = [UIFont systemFontOfSize:(compact ? 12 : 13) weight:(gold ? UIFontWeightBold : UIFontWeightSemibold)];
         return d;
     };
     UIButton *b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
     b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [b setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -428,8 +431,10 @@ static NSString *FormatByteCount(uint64_t bytes) {
 
     self.modsSummaryLabel = [UILabel new];
     self.modsSummaryLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.modsSummaryLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    self.modsSummaryLabel.font = [UIFont systemFontOfSize:(compact ? 12 : 13) weight:UIFontWeightMedium];
     self.modsSummaryLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
+    self.modsSummaryLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.modsSummaryLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [modsHeader addSubview:self.modsSummaryLabel];
 
     self.modsReorderButton = [self makeToolbarPillWithTitle:@"Reorder" symbol:@"arrow.up.arrow.down" gold:NO action:@selector(toggleModsEditTapped)];
@@ -449,8 +454,9 @@ static NSString *FormatByteCount(uint64_t bytes) {
 
     self.skseStatusLabel = [UILabel new];
     self.skseStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.skseStatusLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    self.skseStatusLabel.font = [UIFont systemFontOfSize:(compact ? 11.5 : 12.5) weight:UIFontWeightSemibold];
     self.skseStatusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.skseStatusLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [self.skseStatusBanner addSubview:self.skseStatusLabel];
 
     self.skseInstallButton = [self makeToolbarPillWithTitle:@"Install Scripts" symbol:@"arrow.down.circle.fill" gold:YES action:@selector(installSKSEScriptsTapped)];
@@ -473,8 +479,9 @@ static NSString *FormatByteCount(uint64_t bytes) {
 
     self.pluginPackLabel = [UILabel new];
     self.pluginPackLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.pluginPackLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    self.pluginPackLabel.font = [UIFont systemFontOfSize:(compact ? 11.5 : 12.5) weight:UIFontWeightSemibold];
     self.pluginPackLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.pluginPackLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [self.pluginPackBanner addSubview:self.pluginPackLabel];
 
     self.pluginPackInstallButton = [self makeToolbarPillWithTitle:@"Install Pack" symbol:@"shippingbox.fill" gold:YES action:@selector(installPluginPackTapped)];
@@ -493,27 +500,40 @@ static NSString *FormatByteCount(uint64_t bytes) {
     self.modsTableView.delegate = self;
     [self.modsContainer addSubview:self.modsTableView];
 
-    // Empty state overlay
+    // Empty state overlay (scrollable & clipped so it never overlaps banners on short iPhone screens)
     self.modsEmptyView = [UIView new];
     self.modsEmptyView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.modsEmptyView.clipsToBounds = YES;
     [self.modsContainer addSubview:self.modsEmptyView];
 
-    UIImageSymbolConfiguration *emptySymCfg = [UIImageSymbolConfiguration configurationWithPointSize:40 weight:UIImageSymbolWeightMedium];
+    UIScrollView *emptyScroll = [UIScrollView new];
+    emptyScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    emptyScroll.alwaysBounceVertical = NO;
+    emptyScroll.showsVerticalScrollIndicator = YES;
+    emptyScroll.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    emptyScroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [self.modsEmptyView addSubview:emptyScroll];
+
+    UIView *emptyWrap = [UIView new];
+    emptyWrap.translatesAutoresizingMaskIntoConstraints = NO;
+    [emptyScroll addSubview:emptyWrap];
+
+    UIImageSymbolConfiguration *emptySymCfg = [UIImageSymbolConfiguration configurationWithPointSize:(compact ? 26 : 40) weight:UIImageSymbolWeightMedium];
     UIImageView *emptyIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"puzzlepiece.extension.fill" withConfiguration:emptySymCfg]];
     emptyIcon.tintColor = MO2GoldColor();
     emptyIcon.contentMode = UIViewContentModeScaleAspectFit;
     emptyIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    [emptyIcon.heightAnchor constraintEqualToConstant:48].active = YES;
+    [emptyIcon.heightAnchor constraintEqualToConstant:(compact ? 30 : 48)].active = YES;
 
     UILabel *emptyTitle = [UILabel new];
     emptyTitle.text = @"Mod Organizer Ready";
-    emptyTitle.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    emptyTitle.font = [UIFont systemFontOfSize:(compact ? 17 : 20) weight:UIFontWeightBold];
     emptyTitle.textColor = UIColor.whiteColor;
     emptyTitle.textAlignment = NSTextAlignmentCenter;
 
     UILabel *emptySub = [UILabel new];
     emptySub.text = @"Each mod installs into its own isolated folder via virtual file system (.zip / .7z / .rar) — your Skyrim Data folder stays clean. Higher-priority mods override lower ones.";
-    emptySub.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular];
+    emptySub.font = [UIFont systemFontOfSize:(compact ? 12 : 13.5) weight:UIFontWeightRegular];
     emptySub.textColor = [UIColor colorWithWhite:0.72 alpha:1.0];
     emptySub.numberOfLines = 0;
     emptySub.textAlignment = NSTextAlignmentCenter;
@@ -522,21 +542,25 @@ static NSString *FormatByteCount(uint64_t bytes) {
     UIButton *importBtn = [self makeToolbarPillWithTitle:@"Import Archive" symbol:@"folder.badge.plus" gold:NO action:@selector(importArchiveTapped)];
 
     UIStackView *btnRow = [[UIStackView alloc] initWithArrangedSubviews:@[browseBtn, importBtn]];
-    btnRow.axis = compact ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    btnRow.spacing = 10;
+    btnRow.axis = UILayoutConstraintAxisHorizontal;
+    btnRow.spacing = compact ? 8 : 10;
 
     UIStackView *emptyStack = [[UIStackView alloc] initWithArrangedSubviews:@[emptyIcon, emptyTitle, emptySub, btnRow]];
     emptyStack.translatesAutoresizingMaskIntoConstraints = NO;
     emptyStack.axis = UILayoutConstraintAxisVertical;
     emptyStack.alignment = UIStackViewAlignmentCenter;
-    emptyStack.spacing = 10;
-    [self.modsEmptyView addSubview:emptyStack];
+    emptyStack.spacing = compact ? 6 : 10;
+    [emptyWrap addSubview:emptyStack];
+
+    NSLayoutConstraint *emptyWrapMinH = [emptyWrap.heightAnchor constraintGreaterThanOrEqualToAnchor:emptyScroll.frameLayoutGuide.heightAnchor];
+    NSLayoutConstraint *emptyCenterY = [emptyStack.centerYAnchor constraintEqualToAnchor:emptyWrap.centerYAnchor];
+    emptyCenterY.priority = UILayoutPriorityDefaultHigh;
 
     [NSLayoutConstraint activateConstraints:@[
         [modsHeader.topAnchor constraintEqualToAnchor:self.modsContainer.topAnchor],
         [modsHeader.leadingAnchor constraintEqualToAnchor:self.modsContainer.leadingAnchor],
         [modsHeader.trailingAnchor constraintEqualToAnchor:self.modsContainer.trailingAnchor],
-        [modsHeader.heightAnchor constraintEqualToConstant:44],
+        [modsHeader.heightAnchor constraintEqualToConstant:(compact ? 38 : 44)],
 
         [self.modsSummaryLabel.leadingAnchor constraintEqualToAnchor:modsHeader.leadingAnchor constant:pad],
         [self.modsSummaryLabel.centerYAnchor constraintEqualToAnchor:modsHeader.centerYAnchor],
@@ -549,11 +573,11 @@ static NSString *FormatByteCount(uint64_t bytes) {
         [self.skseStatusBanner.topAnchor constraintEqualToAnchor:modsHeader.bottomAnchor],
         [self.skseStatusBanner.leadingAnchor constraintEqualToAnchor:self.modsContainer.leadingAnchor],
         [self.skseStatusBanner.trailingAnchor constraintEqualToAnchor:self.modsContainer.trailingAnchor],
-        [self.skseStatusBanner.heightAnchor constraintEqualToConstant:42],
+        [self.skseStatusBanner.heightAnchor constraintEqualToConstant:(compact ? 34 : 42)],
         [self.skseStatusIcon.leadingAnchor constraintEqualToAnchor:self.skseStatusBanner.leadingAnchor constant:pad],
         [self.skseStatusIcon.centerYAnchor constraintEqualToAnchor:self.skseStatusBanner.centerYAnchor],
-        [self.skseStatusIcon.widthAnchor constraintEqualToConstant:18],
-        [self.skseStatusIcon.heightAnchor constraintEqualToConstant:18],
+        [self.skseStatusIcon.widthAnchor constraintEqualToConstant:(compact ? 16 : 18)],
+        [self.skseStatusIcon.heightAnchor constraintEqualToConstant:(compact ? 16 : 18)],
         [self.skseInstallButton.trailingAnchor constraintEqualToAnchor:self.skseStatusBanner.trailingAnchor constant:-pad],
         [self.skseInstallButton.centerYAnchor constraintEqualToAnchor:self.skseStatusBanner.centerYAnchor],
         [self.skseStatusLabel.leadingAnchor constraintEqualToAnchor:self.skseStatusIcon.trailingAnchor constant:8],
@@ -567,11 +591,11 @@ static NSString *FormatByteCount(uint64_t bytes) {
         [self.pluginPackBanner.topAnchor constraintEqualToAnchor:self.skseStatusBanner.bottomAnchor],
         [self.pluginPackBanner.leadingAnchor constraintEqualToAnchor:self.modsContainer.leadingAnchor],
         [self.pluginPackBanner.trailingAnchor constraintEqualToAnchor:self.modsContainer.trailingAnchor],
-        [self.pluginPackBanner.heightAnchor constraintEqualToConstant:42],
+        [self.pluginPackBanner.heightAnchor constraintEqualToConstant:(compact ? 34 : 42)],
         [self.pluginPackIcon.leadingAnchor constraintEqualToAnchor:self.pluginPackBanner.leadingAnchor constant:pad],
         [self.pluginPackIcon.centerYAnchor constraintEqualToAnchor:self.pluginPackBanner.centerYAnchor],
-        [self.pluginPackIcon.widthAnchor constraintEqualToConstant:18],
-        [self.pluginPackIcon.heightAnchor constraintEqualToConstant:18],
+        [self.pluginPackIcon.widthAnchor constraintEqualToConstant:(compact ? 16 : 18)],
+        [self.pluginPackIcon.heightAnchor constraintEqualToConstant:(compact ? 16 : 18)],
         [self.pluginPackInstallButton.trailingAnchor constraintEqualToAnchor:self.pluginPackBanner.trailingAnchor constant:-pad],
         [self.pluginPackInstallButton.centerYAnchor constraintEqualToAnchor:self.pluginPackBanner.centerYAnchor],
         [self.pluginPackLabel.leadingAnchor constraintEqualToAnchor:self.pluginPackIcon.trailingAnchor constant:8],
@@ -591,10 +615,25 @@ static NSString *FormatByteCount(uint64_t bytes) {
         [self.modsEmptyView.leadingAnchor constraintEqualToAnchor:self.modsContainer.leadingAnchor],
         [self.modsEmptyView.trailingAnchor constraintEqualToAnchor:self.modsContainer.trailingAnchor],
         [self.modsEmptyView.bottomAnchor constraintEqualToAnchor:self.modsContainer.bottomAnchor],
-        [emptyStack.centerXAnchor constraintEqualToAnchor:self.modsEmptyView.centerXAnchor],
-        [emptyStack.centerYAnchor constraintEqualToAnchor:self.modsEmptyView.centerYAnchor],
-        [emptyStack.widthAnchor constraintLessThanOrEqualToAnchor:self.modsEmptyView.widthAnchor constant:-32],
-        [emptyStack.widthAnchor constraintLessThanOrEqualToConstant:520],
+
+        [emptyScroll.topAnchor constraintEqualToAnchor:self.modsEmptyView.topAnchor],
+        [emptyScroll.leadingAnchor constraintEqualToAnchor:self.modsEmptyView.leadingAnchor],
+        [emptyScroll.trailingAnchor constraintEqualToAnchor:self.modsEmptyView.trailingAnchor],
+        [emptyScroll.bottomAnchor constraintEqualToAnchor:self.modsEmptyView.bottomAnchor],
+
+        [emptyWrap.topAnchor constraintEqualToAnchor:emptyScroll.contentLayoutGuide.topAnchor],
+        [emptyWrap.leadingAnchor constraintEqualToAnchor:emptyScroll.contentLayoutGuide.leadingAnchor],
+        [emptyWrap.trailingAnchor constraintEqualToAnchor:emptyScroll.contentLayoutGuide.trailingAnchor],
+        [emptyWrap.bottomAnchor constraintEqualToAnchor:emptyScroll.contentLayoutGuide.bottomAnchor],
+        [emptyWrap.widthAnchor constraintEqualToAnchor:emptyScroll.frameLayoutGuide.widthAnchor],
+        emptyWrapMinH,
+
+        [emptyStack.centerXAnchor constraintEqualToAnchor:emptyWrap.centerXAnchor],
+        emptyCenterY,
+        [emptyStack.topAnchor constraintGreaterThanOrEqualToAnchor:emptyWrap.topAnchor constant:(compact ? 8 : 16)],
+        [emptyStack.bottomAnchor constraintLessThanOrEqualToAnchor:emptyWrap.bottomAnchor constant:-(compact ? 8 : 16)],
+        [emptyStack.widthAnchor constraintLessThanOrEqualToAnchor:emptyWrap.widthAnchor constant:-32],
+        [emptyStack.widthAnchor constraintLessThanOrEqualToConstant:540],
     ]];
 
     // ---- Tab 1: Plugins ----
@@ -605,8 +644,10 @@ static NSString *FormatByteCount(uint64_t bytes) {
 
     self.pluginsSummaryLabel = [UILabel new];
     self.pluginsSummaryLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.pluginsSummaryLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    self.pluginsSummaryLabel.font = [UIFont systemFontOfSize:(compact ? 12 : 13) weight:UIFontWeightMedium];
     self.pluginsSummaryLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
+    self.pluginsSummaryLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.pluginsSummaryLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [pluginsHeader addSubview:self.pluginsSummaryLabel];
 
     self.pluginsSortButton = [self makeToolbarPillWithTitle:@"Auto-Sort" symbol:@"wand.and.stars" gold:YES action:@selector(autoSortPluginsTapped)];
@@ -626,7 +667,7 @@ static NSString *FormatByteCount(uint64_t bytes) {
         [pluginsHeader.topAnchor constraintEqualToAnchor:self.pluginsContainer.topAnchor],
         [pluginsHeader.leadingAnchor constraintEqualToAnchor:self.pluginsContainer.leadingAnchor],
         [pluginsHeader.trailingAnchor constraintEqualToAnchor:self.pluginsContainer.trailingAnchor],
-        [pluginsHeader.heightAnchor constraintEqualToConstant:44],
+        [pluginsHeader.heightAnchor constraintEqualToConstant:(compact ? 38 : 44)],
 
         [self.pluginsSummaryLabel.leadingAnchor constraintEqualToAnchor:pluginsHeader.leadingAnchor constant:pad],
         [self.pluginsSummaryLabel.centerYAnchor constraintEqualToAnchor:pluginsHeader.centerYAnchor],
@@ -679,8 +720,10 @@ static NSString *FormatByteCount(uint64_t bytes) {
     UILabel *seLabel = [UILabel new];
     seLabel.translatesAutoresizingMaskIntoConstraints = NO;
     seLabel.text = @"Special Edition page detected — SKYgame runs Skyrim LE (2011).";
-    seLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    seLabel.font = [UIFont systemFontOfSize:(compact ? 11.5 : 12.5) weight:UIFontWeightSemibold];
     seLabel.textColor = UIColor.whiteColor;
+    seLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [seLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [self.seBannerView addSubview:seLabel];
 
     UIButton *switchLEBtn = [self makeToolbarPillWithTitle:@"Switch to Skyrim LE" symbol:@"arrow.uturn.left" gold:YES action:@selector(webHomeTapped)];
@@ -693,7 +736,7 @@ static NSString *FormatByteCount(uint64_t bytes) {
         [self.webToolbar.topAnchor constraintEqualToAnchor:self.nexusContainer.topAnchor],
         [self.webToolbar.leadingAnchor constraintEqualToAnchor:self.nexusContainer.leadingAnchor],
         [self.webToolbar.trailingAnchor constraintEqualToAnchor:self.nexusContainer.trailingAnchor],
-        [self.webToolbar.heightAnchor constraintEqualToConstant:44],
+        [self.webToolbar.heightAnchor constraintEqualToConstant:(compact ? 38 : 44)],
 
         [self.webBackButton.leadingAnchor constraintEqualToAnchor:self.webToolbar.leadingAnchor constant:8],
         [self.webBackButton.centerYAnchor constraintEqualToAnchor:self.webToolbar.centerYAnchor],
@@ -717,7 +760,7 @@ static NSString *FormatByteCount(uint64_t bytes) {
         [self.seBannerView.topAnchor constraintEqualToAnchor:self.webToolbar.bottomAnchor],
         [self.seBannerView.leadingAnchor constraintEqualToAnchor:self.nexusContainer.leadingAnchor],
         [self.seBannerView.trailingAnchor constraintEqualToAnchor:self.nexusContainer.trailingAnchor],
-        [self.seBannerView.heightAnchor constraintEqualToConstant:40],
+        [self.seBannerView.heightAnchor constraintEqualToConstant:(compact ? 34 : 40)],
         [seLabel.leadingAnchor constraintEqualToAnchor:self.seBannerView.leadingAnchor constant:12],
         [seLabel.centerYAnchor constraintEqualToAnchor:self.seBannerView.centerYAnchor],
         [switchLEBtn.trailingAnchor constraintEqualToAnchor:self.seBannerView.trailingAnchor constant:-10],
@@ -759,7 +802,7 @@ static NSString *FormatByteCount(uint64_t bytes) {
     [NSLayoutConstraint activateConstraints:@[
         [self.transferCard.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
         [self.transferCard.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-        [self.transferCard.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-10],
+        [self.transferCard.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:(compact ? -6 : -10)],
 
         [self.transferActionButton.trailingAnchor constraintEqualToAnchor:self.transferCard.trailingAnchor constant:-12],
         [self.transferActionButton.centerYAnchor constraintEqualToAnchor:self.transferCard.centerYAnchor],
