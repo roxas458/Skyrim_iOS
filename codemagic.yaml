@@ -1,0 +1,20 @@
+# Manual runs only. The host workflow needs no credentials or game files.
+workflows:
+  ios-host:
+    name: iOS host and Catalyst checks
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check iPhoneOS SDK
+        script: |
+          set -eu
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 --version
+      - name: Compile the host, verify the probe and run Catalyst tests
+        script: bash scripts/check-ios-apple.sh
+    artifacts:
+      - build/apple-checks/*.log
+      - build/apple-checks/probe-validation.json
