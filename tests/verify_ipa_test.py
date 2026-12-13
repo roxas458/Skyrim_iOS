@@ -153,10 +153,16 @@ class PackageTests(unittest.TestCase):
         codec = self.temp / 'codec'
         (codec / 'licenses').mkdir(parents=True)
         (codec / 'licenses/ogg-COPYING').write_bytes(b'notice')
-        bundle_notices(staged, codec, True)
+        ffmpeg = self.temp / 'ffmpeg'
+        (ffmpeg / 'licenses').mkdir(parents=True)
+        (ffmpeg / 'licenses/ffmpeg-COPYING.LGPLv2.1').write_bytes(b'FFmpeg notice')
+        (ffmpeg / 'licenses/extra.bin').write_bytes(b'private')
+        bundle_notices(staged, codec, True, ffmpeg)
         notices = staged / 'Contents/Resources/Licenses'
         self.assertEqual((notices / 'host-MIT.txt').read_bytes(), (ROOT / 'upstream/LICENSE').read_bytes())
         self.assertEqual((notices / 'ogg-COPYING').read_bytes(), b'notice')
+        self.assertEqual((notices / 'ffmpeg-COPYING.LGPLv2.1').read_bytes(), b'FFmpeg notice')
+        self.assertFalse((notices / 'extra.bin').exists())
         with patch('build_ios.run', side_effect=[None, subprocess.CalledProcessError(1, 'codesign')]):
             with self.assertRaises(subprocess.CalledProcessError):
                 publish_catalyst(staged, output)

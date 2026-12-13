@@ -89,12 +89,17 @@ def check_game_inputs(args):
     return errors, codec
 
 
-def bundle_notices(app, codec, catalyst):
+def bundle_notices(app, codec, catalyst, ffmpeg=None):
     resources = app / 'Contents/Resources' if catalyst else app
     notices = resources / 'Licenses'
     notices.mkdir(parents=True, exist_ok=True)
     if codec:
         shutil.copytree(codec / 'licenses', notices, dirs_exist_ok=True)
+    if ffmpeg:
+        for name in ('ffmpeg-COPYING.LGPLv2.1', 'ffmpeg-LICENSE.md', 'ffmpeg-source.txt'):
+            notice = ffmpeg / 'licenses' / name
+            if notice.is_file():
+                shutil.copyfile(notice, notices / name)
     shutil.copyfile(ROOT / 'upstream/LICENSE', notices / 'host-MIT.txt')
 
 
@@ -351,7 +356,7 @@ def main():
                 partial=tmp/'assetcatalog_generated_info.plist'
                 run(['xcrun','actool','--compile',str(app),'--platform','iphoneos','--minimum-deployment-target','18.0','--target-device','iphone','--target-device','ipad','--app-icon','AppIcon','--output-partial-info-plist',str(partial),str(xcassets)])
                 icon_info=plistlib.loads(partial.read_bytes())
-        bundle_notices(app, codec, args.catalyst)
+        bundle_notices(app, codec, args.catalyst, ffmpeg)
         info=dict(CFBundleDevelopmentRegion='en',CFBundleExecutable=name,CFBundleName=name,CFBundleDisplayName=name,
                   CFBundleIdentifier=identity['bundle_id'],CFBundlePackageType='APPL',CFBundleVersion=build_number,
                   CFBundleShortVersionString=identity['bundle_version'],FNVDevelopmentVersion=identity['version'],CFBundleInfoDictionaryVersion='6.0',MinimumOSVersion='18.0',
