@@ -32,3 +32,18 @@ workflows:
           python3 tools/fetch_codecs.py ios --out deps/codecs-ios/prefix
           bash scripts/build-ffmpeg-ios.sh
           python3 tools/build_ios.py host-check --jobs 4 --codec-prefix deps/codecs-ios/prefix --ffmpeg-prefix deps/ffmpeg-ios
+
+  ios-game:
+    name: Private game IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+      groups:
+        - skyrim_private
+    scripts:
+      - name: Verify the temporary archive, build the iPhoneOS game and inspect the IPA
+        script: python3 -u tools/codemagic_ios.py
+    artifacts:
+      - build/verified/Skyrim_iOS.ipa
+      - build/verified/game-validation.json

@@ -25,6 +25,12 @@ symbols/skyrim/metadata.json
 *.ess
 *.bik
 TESV.exe.*
+fnv-game-inputs*.zip
+generated/
+*.jsonl.userops.json
+*.jsonl.regs.json
+all.jsonl
+codemagic-input*.txt
 *.skse
 *.skse_plugins.json
 UserDocuments/

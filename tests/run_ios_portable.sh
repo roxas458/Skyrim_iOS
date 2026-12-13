@@ -25,6 +25,6 @@ cc "${flags[@]}" -ffunction-sections -fdata-sections tests/ios_loader_test.c "$s
 "$tmp/loader" "$tmp/fixture.bin"
 cc "${flags[@]}" tests/save_store_test.c ios/FNVSaveStore.c -o "$tmp/save-store"
 "$tmp/save-store" "$tmp"
-for test in sync_shims file_shims_case virtual_alloc mod_vfs ios_object_cache verify_ipa app_identity ios_build_inputs codec_fallback probe_runtime astc_pool skse world_state load_screen_host text_entry inline_atomics sse_callother startup_gate; do
+for test in sync_shims file_shims_case virtual_alloc mod_vfs ios_object_cache verify_ipa codemagic_ios app_identity ios_build_inputs codec_fallback probe_runtime astc_pool skse world_state load_screen_host text_entry inline_atomics sse_callother startup_gate; do
     python3 "tests/${test}_test.py"
 done
