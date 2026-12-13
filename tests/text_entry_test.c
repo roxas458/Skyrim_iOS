@@ -49,11 +49,38 @@ void gheap_report(void) {}    // input_script_tick calls it when the heap module
 static void put32(uint32_t at, uint32_t v) { memcpy(MEM + at, &v, 4); }
 
 static void fake_image(void) {
-    MEM = calloc(1, 0x02000000u);
+    MEM = calloc(1, IMAGE_BASE + IMAGE_SIZE);
     host_image_base = IMAGE_BASE;
     put32(IMAGE_BASE + 0x3c, 0x80);                         // e_lfanew
     put32(IMAGE_BASE + 0x80 + 24 + 56, IMAGE_SIZE);         // OptionalHeader.SizeOfImage
     put32(MGR_PTR, MGR);
+}
+
+static void check_unpublished(void) {
+    CHECK(fnv_menu_depth() == -1 && fnv_world_loaded() == -1 && fnv_journal_open() == -1 &&
+          fnv_dialogue_open() == -1 && fnv_weapon_drawn() == -1 && fnv_text_input_wanted() == -1,
+          "overlay read an invalid or unpublished image");
+}
+
+static void host_bounds(void) {
+    // The mapping already exists, but the loader may still fail and unmap it.
+    check_unpublished();
+    input_publish_image(IMAGE_BASE, UINT32_MAX);
+    check_unpublished();
+    input_publish_image(IMAGE_BASE, 4096);
+    check_unpublished();
+    const uint32_t menu = 0x01b3e428u;
+    put32(menu, 3);
+    input_publish_image(IMAGE_BASE, menu - IMAGE_BASE + 3);
+    CHECK(fnv_menu_depth() == -1, "read partial menu dword");
+    input_publish_image(IMAGE_BASE, menu - IMAGE_BASE + 4);
+    CHECK(fnv_menu_depth() == 3, "dword ending at image boundary was rejected");
+    input_publish_image(IMAGE_BASE, IMAGE_SIZE);
+    // In-memory headers may change after validation. The overlay must
+    // never chase e_lfanew while following a text field.
+    put32(IMAGE_BASE + 0x3c, UINT32_MAX);
+    CHECK(fnv_text_input_wanted() == 0, "guest header mutation invalidated loader bounds");
+    put32(IMAGE_BASE + 0x3c, 0x80);
 }
 
 static void host_reads(int use_override) {
@@ -101,8 +128,10 @@ static void host_reads(int use_override) {
     CHECK(fnv_text_input_wanted() == -1, "no guest gave %d, expected unreadable", fnv_text_input_wanted());
     MEM = saved;
     uint32_t base = host_image_base; host_image_base = 0;
+    input_publish_image(host_image_base, IMAGE_SIZE);
     CHECK(fnv_text_input_wanted() == -1, "no image base gave %d, expected unreadable", fnv_text_input_wanted());
     host_image_base = base;
+    input_publish_image(host_image_base, IMAGE_SIZE);
 }
 
 // ---- the rule ------------------------------------------------------------------------------
@@ -265,14 +294,17 @@ static void raise_that_failed(void) {
 int main(int argc, char **argv) {
     fake_image();
     if (argc > 1 && !strcmp(argv[1], "override")) {
+        input_publish_image(host_image_base, IMAGE_SIZE);
         host_reads(1);
     } else {
+        host_bounds();
         host_reads(0);
         recorded();
         must_not_appear();
         acts_on_edges_not_levels();
         raise_that_failed();
     }
+    free(MEM);
     if (failures) { printf("%d failure(s)\n", failures); return 1; }
     printf("PASS: text field counter read from the guest, keyboard follows its edges (%s)\n",
            argc > 1 ? argv[1] : "default");

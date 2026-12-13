@@ -3,6 +3,9 @@
 
 // Shared input state fed by the window (real input) and by an input script (automation), read by
 // the DirectInput shims. Thread-safe.
+// Publish once, after successful loader validation. The image must then
+// remain mapped for the lifetime of the running game.
+void input_publish_image(uint32_t base, uint32_t size);
 void input_key(int dik, int down);                 // DirectInput scancode (DIK_*)
 void input_mouse_move(int dx, int dy);
 void input_mouse_wheel(int dz);

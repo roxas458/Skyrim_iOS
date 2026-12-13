@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as temp:
                     str(ROOT/'tests/text_entry_test.c'),str(ROOT/'upstream/recomp/host/input.c'),*LIBRARIES,'-o',str(out)],check=True)
     # The counter's byte is chosen by FNV_TEXT_FLAG the first time it is read and then kept, so the
     # override is a run of its own.
-    env={k:v for k,v in os.environ.items() if k!='FNV_TEXT_FLAG'}
+    env={k:v for k,v in os.environ.items() if not k.startswith('FNV_')}
     print(subprocess.run([str(out)],capture_output=True,text=True,check=True,env=env).stdout,end='',flush=True)
     env['FNV_TEXT_FLAG']='0x01234567'
     print(subprocess.run([str(out),'override'],capture_output=True,text=True,check=True,env=env).stdout,end='',flush=True)
