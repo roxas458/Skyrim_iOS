@@ -74,11 +74,20 @@ class CodemagicTests(unittest.TestCase):
         source = cm.build_context(context(url, extra))[1]
         self.assertEqual(source, cm.Sealed(url, b'k' * 32, SHA))
         self.assertNotIn('token', str(source))
-        for bad, fields in [(url, {}), (url, dict(extra, key='YQ==')), (URL, extra),
+        for bad, fields in [(url, {}), (url, dict(extra, key='YQ==')),
                             (url, dict(extra, sealed_sha256='wrong')),
                             (url.replace(REV, 'main'), extra), (url.split('?')[0], extra)]:
             with self.assertRaises(ValueError):
                 cm.build_context(context(bad, fields))
+
+    def test_signed_release_supports_authenticated_encryption(self):
+        extra = dict(key=base64.b64encode(b'k' * 32).decode(), sealed_sha256=SHA)
+        source = cm.build_context(context(URL, extra))[1]
+        self.assertEqual(source, cm.Sealed(URL, b'k' * 32, SHA))
+        for fields in [dict(key=extra['key']), dict(sealed_sha256=SHA),
+                       dict(extra, mirror=URL), dict(extra, key='')]:
+            with self.assertRaises(ValueError):
+                cm.build_context(context(URL, fields))
 
     def test_sealed_input_checks_both_digests_and_uses_stdin(self):
         src = cm.Sealed('private-url', b'k' * 32, SHA)

@@ -56,17 +56,19 @@ def build_context(env):
         address = urlsplit(url)
         valid = (valid_url(url) and
                  all(re.fullmatch('[a-f0-9]{64}', sha) for sha in (archive_sha, exe_sha)))
-        if address.netloc == 'raw.githubusercontent.com':
+        raw_file = address.netloc == 'raw.githubusercontent.com'
+        if raw_file or (address.netloc in ASSET_HOSTS and 'key' in record):
             key = base64.b64decode(record['key'], validate=True)
             sealed_sha = record['sealed_sha256']
-            valid = (valid and len(key) == 32 and re.fullmatch('[a-f0-9]{64}', sealed_sha)
-                     and re.fullmatch(r'/[\w.-]+/[\w.-]+/[0-9a-f]{40}/input\.bin', address.path))
+            valid = valid and len(key) == 32 and re.fullmatch('[a-f0-9]{64}', sealed_sha)
+            if raw_file:
+                valid = valid and re.fullmatch(r'/[\w.-]+/[\w.-]+/[0-9a-f]{40}/input\.bin', address.path)
             mirror = record.get('mirror', '')
             if mirror:
                 # GitHub's archive must contain the same pinned revision as the raw file.
                 repo, commit, _ = address.path.rsplit('/', 2)
                 fallback = urlsplit(mirror)
-                valid = (valid and valid_url(mirror) and fallback.netloc == 'codeload.github.com'
+                valid = (valid and raw_file and valid_url(mirror) and fallback.netloc == 'codeload.github.com'
                          and fallback.path == f'{repo}/legacy.zip/{commit}')
             url = Sealed(url, key, sealed_sha, mirror)
         else:
