@@ -31,6 +31,8 @@ generated/
 *.jsonl.regs.json
 all.jsonl
 codemagic-input*.txt
+local-key.json
+input.bin
 *.skse
 *.skse_plugins.json
 UserDocuments/

@@ -89,6 +89,23 @@ class CodemagicTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cm.build_context(context(URL, fields))
 
+    def test_require_exact_encrypted_release_before_requesting_a_link(self):
+        repo = 'tester/mirror'
+        info = dict(private=True, full_name=repo)
+        receipt = dict(bytes=17, sha256=SHA, executable_sha256=SHA)
+        local = dict(sha256=SHA, sealed_sha256='e'*64, key=base64.b64encode(b'k'*32).decode())
+        asset = dict(state='uploaded', name='input.bin', size=45, digest='sha256:' + 'e'*64)
+        with patch.object(source, 'api_request', side_effect=[info, asset, URL]):
+            encoded = source.descriptor(repo, 1, receipt, local)
+            self.assertEqual(cm.build_context(context(**{cm.SECRET: encoded}))[1],
+                             cm.Sealed(URL, b'k'*32, 'e'*64))
+        for bad in [dict(asset, size=17), dict(asset, name='local-key.json'),
+                    dict(asset, digest='sha256:' + SHA)]:
+            with patch.object(source, 'api_request', side_effect=[info, bad]) as get:
+                with self.assertRaises(ValueError):
+                    source.descriptor(repo, 1, receipt, local)
+                self.assertEqual(get.call_count, 2)
+
     def test_sealed_input_checks_both_digests_and_uses_stdin(self):
         src = cm.Sealed('private-url', b'k' * 32, SHA)
         with tempfile.TemporaryDirectory() as d, patch.object(cm, 'download') as get, \
