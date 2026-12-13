@@ -2,6 +2,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 NSNotificationName const FNVGameGraphicsDidChangeNotification = @"FNVGameGraphicsDidChange";
 
@@ -160,9 +163,18 @@ NSString *FNVIniApply(NSString *text, NSArray<FNVIniEntry *> *edits) {
     return out;
 }
 
+// The host reads narrow strings. An embedded NUL can make an apparently
+// successful merge invisible to it, especially for a UTF-16 file.
+static NSData *ReadIniBytes(NSString *path) {
+    struct stat st;
+    if (!path.length || lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) return nil;
+    NSData *bytes = [NSData dataWithContentsOfFile:path];
+    if (bytes.length && memchr(bytes.bytes, 0, bytes.length)) return nil;
+    return bytes;
+}
+
 FNVIniWrite FNVIniMergeFile(NSString *path, NSArray<FNVIniEntry *> *edits, NSString *backupSuffix) {
-    if (!path.length) return FNVIniWriteFailed;
-    NSData *original = [NSData dataWithContentsOfFile:path];
+    NSData *original = ReadIniBytes(path);
     if (!original) return FNVIniWriteFailed;
     // Latin-1 maps every byte to a character and back, so a byte this code does not understand
     // is carried through untouched rather than lost.
@@ -173,15 +185,30 @@ FNVIniWrite FNVIniMergeFile(NSString *path, NSArray<FNVIniEntry *> *edits, NSStr
     NSData *data = [merged dataUsingEncoding:NSISOLatin1StringEncoding allowLossyConversion:NO];
     if (!data) return FNVIniWriteFailed;      // an edit with a character Latin-1 cannot hold
 
+    NSString *createdBackup = nil;
     if (backupSuffix.length) {
         NSString *backup = [path stringByAppendingString:backupSuffix];
-        // Once, and from the bytes as they are: never replaced, so it is always the file as
-        // it was before the first change. A change that cannot be backed up is not made.
-        if (![NSFileManager.defaultManager fileExistsAtPath:backup] && ![original writeToFile:backup atomically:YES])
-            return FNVIniWriteFailed;
+        if (!ReadIniBytes(backup)) {
+            // Atomically publish the complete copy with no replacement. A
+            // directory, symlink or unreadable file at the backup path must
+            // never be mistaken for an existing backup or removed on failure.
+            NSString *temp = [backup stringByAppendingFormat:@".%@", NSUUID.UUID.UUIDString];
+            if (![original writeToFile:temp atomically:YES]) return FNVIniWriteFailed;
+            int result = link(temp.fileSystemRepresentation, backup.fileSystemRepresentation);
+            unlink(temp.fileSystemRepresentation);
+            if (result != 0) return FNVIniWriteFailed;
+            createdBackup = backup;
+        }
     }
-    if (![data writeToFile:path atomically:YES]) return FNVIniWriteFailed;
-    NSData *back = [NSData dataWithContentsOfFile:path];
+    if (![data writeToFile:path atomically:YES]) {
+        // A new backup is treated as evidence of a prior choice at launch.
+        // Remove it only when the original and our copy are both intact.
+        if (createdBackup && [original isEqualToData:ReadIniBytes(path)] &&
+            [original isEqualToData:ReadIniBytes(createdBackup)])
+            unlink(createdBackup.fileSystemRepresentation);
+        return FNVIniWriteFailed;
+    }
+    NSData *back = ReadIniBytes(path);
     return [back isEqualToData:data] ? FNVIniWriteChanged : FNVIniWriteFailed;
 }
 
@@ -224,21 +251,6 @@ static NSString *const kShadowPrimary = @"display/ishadowmapresolutionprimary";
 static NSString *const kShadowSecondary = @"display/ishadowmapresolutionsecondary";
 static NSString *const kShadowDist = @"display/fshadowdistance";
 
-// The four settings a preset file states and this code neither writes nor judges (see the header):
-//  * anti-aliasing (iMultiSample, iWaterMultisamples, bFXAAEnabled) is the app's own setting;
-//  * texture detail (iTexMipMapSkip) is the player's alone.
-// They are dropped when the preset files are read, so every list built from a preset -- what is
-// written, what is compared, how many settings there are -- leaves them out without each place
-// having to remember to.
-static NSSet<NSString *> *ExcludedIDs(void) {
-    static NSSet *s;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        s = [NSSet setWithArray:@[@"display/imultisample", @"display/iwatermultisamples", @"display/bfxaaenabled", kSkip]];
-    });
-    return s;
-}
-
 static NSArray<NSString *> *GroupIDs(FNVGraphicsGroup g) {
     switch (g) {
     case FNVGroupDrawDistance:
@@ -254,6 +266,47 @@ static NSArray<NSString *> *GroupIDs(FNVGraphicsGroup g) {
         return @[@"water/breflectlodland", @"water/breflectlodobjects", @"water/breflectlodtrees", @"water/breflectsky"];
     }
     return @[];
+}
+
+// A preset copied from a PC can contain unrelated preferences. Only merge the
+// 39 recognized graphics keys. The UI owns AA, texture detail and render size.
+static NSSet<NSString *> *PresetIDs(void) {
+    static NSSet *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableSet *s = [NSMutableSet setWithArray:@[
+            kAniso, kShadowRes, kShadowDist,
+            @"display/itexmipmapminimum", @"display/fdecallod1", @"display/fdecallod2",
+            @"display/iactorshadowcountint", @"display/iactorshadowcountext",
+            @"display/fspecularlodstartfade", @"display/flightlodstartfade",
+            @"display/fshadowbiasscale", @"display/ishadowmaskquarter", @"display/iblurdeferredshadowmask",
+            @"display/imaxdecalsperframe", @"display/imaxskindecalsperframe",
+            @"imagespace/iradialblurlevel", @"blurshaderhdr/bdohighdynamicrange",
+            @"decals/bdecals", @"decals/bskinneddecals", @"decals/umaxdecals",
+            @"decals/umaxskindecals", @"decals/umaxskindecalperactor"
+        ]];
+        for (NSInteger g = 0; g < FNV_GROUP_COUNT; ++g)
+            [s addObjectsFromArray:GroupIDs((FNVGraphicsGroup)g)];
+        keys = [s copy];
+    });
+    return keys;
+}
+
+static BOOL ValidPresetValue(FNVIniEntry *entry) {
+    double v;
+    if (!ParseNumber(entry.value, &v) || v < 0 || v > INT32_MAX) return NO;
+    // The host reads integers with strtol, which would interpret e.g. 1e3
+    // differently from the preset comparison and shadow-map calculations.
+    const char *s = entry.value.UTF8String;
+    if (s[strspn(s, "0123456789.")] != 0) return NO;
+    NSString *kind = entry.key.lowercaseString;
+    if ([kind hasPrefix:@"b"]) return v == 0 || v == 1;
+    if (![kind hasPrefix:@"f"] && trunc(v) != v) return NO;
+    if ([entry.ident isEqualToString:kShadowRes])
+        return v == 512 || v == 1024 || v == 2048 || v == 4096;
+    if ([entry.ident isEqualToString:kAniso])
+        return v == 0 || v == 1 || v == 2 || v == 4 || v == 8 || v == 16;
+    return YES;
 }
 
 static NSArray<NSString *> *KnobIDs(FNVGraphicsKnob k) {
@@ -283,7 +336,7 @@ static NSArray<FNVIniEntry *> *ShadowResolutionEdits(NSInteger res) {
 static const NSUInteger kNearLimit = 8;      // "close" is about a fifth of the 39 judged settings, or fewer
 
 static NSString *ReadLatin1(NSString *path) {
-    NSData *d = path ? [NSData dataWithContentsOfFile:path] : nil;
+    NSData *d = ReadIniBytes(path);
     return d ? [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding] : nil;
 }
 
@@ -327,7 +380,7 @@ static BOOL ParseDouble(NSString *s, double *out) { return s && ParseNumber(s, o
     NSString *_prefsPath, *_presetDirectory, *_presetProblem;
     BOOL _available, _presetsAvailable;
     NSDictionary<NSString *, NSString *> *_live, *_launch;          // ident -> value
-    NSArray<NSArray<FNVIniEntry *> *> *_presetEntries;              // per preset, minus the excluded keys (ExcludedIDs)
+    NSArray<NSArray<FNVIniEntry *> *> *_presetEntries;              // per preset, limited to PresetIDs
     NSArray<NSDictionary<NSString *, FNVIniEntry *> *> *_presetByID;
     NSMutableSet<NSString *> *_wrote;                               // settings changed from here this session
 }
@@ -339,7 +392,7 @@ static BOOL ParseDouble(NSString *s, double *out) { return s && ParseNumber(s, o
 - (NSString *)startedPath { return [_prefsPath stringByAppendingString:FNVGameGraphics.startedSuffix]; }
 - (BOOL)startedRecorded { return [NSFileManager.defaultManager fileExistsAtPath:self.startedPath]; }
 - (NSString *)backupPath { return [_prefsPath stringByAppendingString:FNVGameGraphics.backupSuffix]; }
-- (BOOL)backupExists { return [NSFileManager.defaultManager fileExistsAtPath:self.backupPath]; }
+- (BOOL)backupExists { return ReadIniBytes(self.backupPath) != nil; }
 + (double)shadowDistanceMin { return 1000; }
 + (double)shadowDistanceMax { return 8000; }
 
@@ -373,11 +426,12 @@ static BOOL ParseDouble(NSString *s, double *out) { return s && ParseNumber(s, o
         NSString *text = ReadLatin1(FindFile(_presetDirectory, name));
         NSMutableArray<FNVIniEntry *> *list = [NSMutableArray array];
         NSMutableDictionary<NSString *, FNVIniEntry *> *index = [NSMutableDictionary dictionary];
+        BOOL usable = YES;
         for (FNVIniEntry *e in text ? FNVIniParse(text) : @[]) {
-            if ([ExcludedIDs() containsObject:e.ident] || index[e.ident]) continue;
+            if (![PresetIDs() containsObject:e.ident] || index[e.ident]) continue;
+            if (!ValidPresetValue(e)) { usable = NO; break; }
             [list addObject:e]; index[e.ident] = e;
         }
-        BOOL usable = YES;
         for (NSString *r in required) if (!index[r]) { usable = NO; break; }
         if (!text) [missing addObject:name]; else if (!usable) [unusable addObject:name];
         [entries addObject:list]; [byID addObject:index];
@@ -389,7 +443,7 @@ static BOOL ParseDouble(NSString *s, double *out) { return s && ParseNumber(s, o
     else if (missing.count)
         _presetProblem = [NSString stringWithFormat:@"%@ not found next to TESV.exe.", [missing componentsJoinedByString:@", "]];
     else
-        _presetProblem = [NSString stringWithFormat:@"%@ has no usable graphics settings.", [unusable componentsJoinedByString:@", "]];
+        _presetProblem = [NSString stringWithFormat:@"Missing or invalid graphics values in %@.", [unusable componentsJoinedByString:@", "]];
 }
 
 - (void)captureLaunchState {
@@ -538,13 +592,13 @@ static NSString *DifferenceText(FNVPresetDifference *d, FNVQualityPreset closest
     [self reload];                                    // the screen shows the file, not what we meant to write
     if (r == FNVIniWriteChanged) for (FNVIniEntry *e in edits) [_wrote addObject:e.ident];
     fprintf(stderr, "[settings] graphics: %s -> %s\n", what.UTF8String,
-            r == FNVIniWriteChanged ? "written" : (r == FNVIniWriteUnchanged ? "already so" : "FAILED, file left as it was"));
+            r == FNVIniWriteChanged ? "written" : (r == FNVIniWriteUnchanged ? "already so" : "FAILED to write or verify"));
     [NSNotificationCenter.defaultCenter postNotificationName:FNVGameGraphicsDidChangeNotification object:self];
     return r != FNVIniWriteFailed;
 }
 
 // The preset's settings and the shadow-resolution trio, which is what a preset writes. Texture
-// detail is not in _presetEntries (ExcludedIDs), so it is not here, and nothing below has to
+// detail is not in _presetEntries (PresetIDs), so it is not here, and nothing below has to
 // remember to skip it.
 - (NSArray<FNVIniEntry *> *)editsForPreset:(FNVQualityPreset)preset {
     NSMutableArray<FNVIniEntry *> *edits = [_presetEntries[(NSUInteger)preset] mutableCopy];
@@ -589,14 +643,8 @@ static NSString *DifferenceText(FNVPresetDifference *d, FNVQualityPreset closest
     NSMutableArray<FNVIniEntry *> *edits = [[self editsForPreset:FNVPresetLow] mutableCopy];
     [edits addObject:[FNVIniEntry section:@"Display" key:@"iTexMipMapSkip"
                                     value:[NSString stringWithFormat:@"%ld", (long)FNVGameGraphics.defaultTextureSkip]]];
-    if (![self merge:edits what:@"starting settings: the Low preset, texture detail Half"]) {
-        // The copy is made before the write, so a write that then failed has left a copy of a file
-        // that did not change. There was no copy on the way in, so it is ours to take away: left
-        // there it would be read at the next launch as proof that the player changed this file,
-        // and the starting settings would never be given.
-        [NSFileManager.defaultManager removeItemAtPath:self.backupPath error:NULL];
+    if (![self merge:edits what:@"starting settings: the Low preset, texture detail Half"])
         return FNVStartingNotPossible;
-    }
     [self recordStarted];
     return FNVStartingApplied;
 }
@@ -610,6 +658,7 @@ static NSString *DifferenceText(FNVPresetDifference *d, FNVQualityPreset closest
 
 - (BOOL)setKnob:(FNVGraphicsKnob)k value:(double)v {
     if (!_available || !isfinite(v)) return NO;
+    if (k != FNVKnobShadowDistance && (v < 0 || v > 4096 || trunc(v) != v)) return NO;
     NSArray<FNVIniEntry *> *edits = nil; NSString *what = nil;
     switch (k) {
     case FNVKnobTextureSkip: {
