@@ -192,7 +192,7 @@ NSString *FNVQualityPresetName(FNVQualityPreset p) {
     case FNVPresetLow: return @"Low";
     case FNVPresetMedium: return @"Medium";
     case FNVPresetHigh: return @"High";
-    case FNVPresetVeryHigh: return @"Very High";
+    case FNVPresetVeryHigh: return @"Ultra";
     default: return @"Custom";
     }
 }

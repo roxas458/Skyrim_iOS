@@ -143,7 +143,7 @@ typedef NS_ENUM(NSInteger, FNVQualityPreset) {
 };
 #define FNV_PRESET_COUNT 4
 
-NSString *FNVQualityPresetName(FNVQualityPreset p);       // "Low", "Very High", "Custom"
+NSString *FNVQualityPresetName(FNVQualityPreset p);       // "Low", "Ultra" (VeryHigh.ini), "Custom"
 NSString *FNVQualityPresetFileName(FNVQualityPreset p);   // "low.ini" ... "VeryHigh.ini"
 
 // A setting where the file and a preset disagree.

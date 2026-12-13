@@ -7,8 +7,8 @@
 // What takes effect when -- found by reading the renderer (upstream/recomp/host/d3d9_metal.m)
 // and the D3D9 layer, not by assuming:
 //
-//   upscaler, anti-aliasing   LIVE. d3d_backend_present_impl reads fnv_graphics_upscaler() and
-//                             fnv_graphics_aa() on every frame, so changing them from the UI
+//   upscaler, AA, FPS limit   LIVE. d3d_backend_present_impl reads fnv_graphics_snapshot()
+//                             on every frame, so changing them from the UI
 //                             thread is picked up by the next present. (SMAA and FXAA build
 //                             their pipelines lazily the first time they are used, which is a
 //                             one-off hitch, and quietly fall back to "off" if that fails.)
@@ -63,6 +63,7 @@ typedef NS_ENUM(NSInteger, FNVSteamCloudSyncLimit) {
 @property (nonatomic) NSInteger renderScalePct;      // 50..100, steps of 5; applies next launch
 @property (nonatomic) NSInteger upscaler;            // 0 Bilinear, 1 MetalFX Spatial; live
 @property (nonatomic) NSInteger antiAliasing;        // 0 Off, 1 SMAA, 2 FXAA; live
+@property (nonatomic) NSInteger fpsLimit;            // 30 Battery or 60 Performance; live
 // What this session actually started with. renderScalePct differing from it means a restart
 // is pending.
 @property (nonatomic, readonly) NSInteger launchRenderScalePct;

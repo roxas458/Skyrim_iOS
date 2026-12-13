@@ -322,6 +322,34 @@ int main(void) {
             unsetenv("SKYRIM_ROOT");
             [fm removeItemAtPath:[NSString stringWithUTF8String:tmpRoot] error:NULL];
         }
+        // A missing command buffer must keep the original frame. Then exercise
+        // recovery, including a partial scratch allocation and a mode switch
+        // while the first pass is still retained by the command buffer.
+        {
+            end_pass();
+            if (cmd) { [cmd commit]; [cmd waitUntilCompleted]; cmd = nil; }
+            id<MTLTexture> src = host_tex(g_d3d.backbuffer).tex;
+            assert(src && src.pixelFormat == MTLPixelFormatBGRA8Unorm);
+            id<MTLCommandQueue> saved = queue;
+            queue = nil;
+            select_postprocess(2, 0);
+            check("FXAA returns its input if no command buffer is available", run_fxaa(src) == src);
+            select_postprocess(1, 0);
+            check("SMAA returns its input if no command buffer is available", run_smaa(src) == src);
+            queue = saved;
+            smaa_weights = nil;
+            id<MTLTexture> smooth = run_smaa(src);
+            check("SMAA rebuilds incomplete render targets", smooth && smooth == smaa_out && smooth != src);
+            select_postprocess(2, 0);
+            check("switching to FXAA releases all three SMAA targets", !smaa_edges && !smaa_weights && !smaa_out);
+            id<MTLTexture> fx = run_fxaa(src);
+            check("FXAA recovers on the next frame", fx && fx == fxaa_out && fx != src);
+            select_postprocess(0, 0);
+            check("turning off AA releases its targets", !fxaa_out && !smaa_out);
+            [cmd commit]; [cmd waitUntilCompleted];
+            check("encoded post-processing survives mode changes", cmd.status == MTLCommandBufferStatusCompleted);
+            cmd = nil;
+        }
         (void)is_black;
     }
     return failures ? 1 : 0;

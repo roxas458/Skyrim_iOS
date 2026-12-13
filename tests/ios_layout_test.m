@@ -1498,6 +1498,13 @@ static void TestSettingsAndIni(void) {
     FNVSettings *s = FNVSettings.shared;
     // Defaults equal what FNVApp used to hard-code and what the overlay starts with.
     CHECK(s.renderScalePct == 65 && s.upscaler == 1 && s.antiAliasing == 0, "graphics defaults");
+    CHECK(s.fpsLimit == 60, "FPS limit default");
+    s.fpsLimit = 30;
+    CHECK([FNVSettings new].fpsLimit == 30 && fnv_graphics_snapshot().fps_limit == 30, "FPS limit persistence/live");
+    s.fpsLimit = 45;
+    CHECK(s.fpsLimit == 30, "unsupported FPS limit accepted");
+    [ud setObject:@120 forKey:@"fnv.settings.fpsLimit"];
+    CHECK([FNVSettings new].fpsLimit == 60, "invalid saved FPS limit");
     CHECK(s.controlScale == 1.0 && s.controlOpacity == 1.0 && s.lookGain == 1.0 && s.movementRadius == 62.0, "control defaults");
     CHECK(s.swipeCamera && NEAR(s.movementDeadZone,0.08), "new camera defaults");
     CHECK(s.hapticLevel==1,"default haptics");
@@ -1533,6 +1540,7 @@ static void TestSettingsAndIni(void) {
 
     // Restart tracking: the launch value is what ConfigureDisplay ran with.
     [s resetGraphicsSettings]; [s resetControlSettings];
+    CHECK(s.fpsLimit == 60 && fnv_graphics_snapshot().fps_limit == 60, "FPS reset");
     NSString *dir = NSTemporaryDirectory();
     NSString *ini = [dir stringByAppendingPathComponent:@"ios_layout_test_prefs.ini"];
     NSString *bak = [ini stringByAppendingString:@".before-ios-settings"];
@@ -1826,7 +1834,7 @@ static void TestIniPrimitives(void) {
 static void RunGraphicsSuite(NSString *label, NSString *realRoot) {
     NSString *defaults = realRoot
         ? [Slurp([realRoot stringByAppendingPathComponent:@"Skyrim/SkyrimPrefs.ini"]) copy] : DefaultPrefsText();
-    NSArray<NSString *> *names = @[@"Low", @"Medium", @"High", @"Very High"];
+    NSArray<NSString *> *names = @[@"Low", @"Medium", @"High", @"Ultra"];
 
     // ---- the files are found, case-insensitively, and absence is said in words
     Fixture f = MakeFixture(realRoot, defaults);
@@ -2614,11 +2622,23 @@ static void TestSettingsScreen(void) {
     // In-game mode: live settings only (Upscaler, Anti-aliasing, On-screen controls, Layout, Reset Settings to Defaults).
     // Verify Reset Settings to Defaults resets live rendering and controls, leaving renderScalePct and SkyrimPrefs.ini untouched.
     FNVSettings *settings = FNVSettings.shared;
+    UITableView *performance = OpenScreen([[AlertCapturingScreen alloc] initWithMode:FNVSettingsModePerformance]);
+    CHECK([gScreen.title isEqualToString:@"Performance"] && CellTitled(performance, @"FPS limit") &&
+          CellTitled(performance, @"Render scale") && !CellTitled(performance, @"Quality preset") &&
+          ![SectionTitles(performance) containsObject:@"Steam Cloud"], "Performance screen");
+    Tap(CellTitled(performance, @"FPS limit"), 0);
+    CHECK(settings.fpsLimit == 30 && fnv_graphics_snapshot().fps_limit == 30, "Performance battery cap");
+    CHECK([[NSData dataWithContentsOfFile:f.prefs] isEqualToData:graphicsNow], "Performance changed INI");
     settings.renderScalePct = 85;
     settings.upscaler = 0;
     settings.antiAliasing = 1;
     settings.controlScale = 1.4;
     UITableView *inGame = OpenScreen([[AlertCapturingScreen alloc] initWithMode:FNVSettingsModeInGame]);
+    CHECK([[CellTitled(inGame, @"FPS limit") valueForKey:@"segments"] selectedSegmentIndex] == 0,
+          "in-game settings did not pick up Battery");
+    Tap(CellTitled(inGame, @"FPS limit"), 1);
+    CHECK(settings.fpsLimit == 60 && fnv_graphics_snapshot().fps_limit == 60, "in-game performance cap");
+    Tap(CellTitled(inGame, @"FPS limit"), 0);
     NSArray<NSString *> *inGameSections = SectionTitles(inGame);
     CHECK(([inGameSections containsObject:@"Rendering"] && [inGameSections containsObject:@"On-screen controls"] &&
            [inGameSections containsObject:@"Layout"]),
@@ -2642,7 +2662,7 @@ static void TestSettingsScreen(void) {
     CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Reset settings?"], "in-game reset did not ask");
     CheckAlertNoCrashTalk("in-game reset", gAlert);
     Press(gAlert, @"Reset");
-    CHECK(settings.upscaler == 1 && settings.antiAliasing == 0 && NEAR(settings.controlScale, 1.0),
+    CHECK(settings.fpsLimit == 60 && settings.upscaler == 1 && settings.antiAliasing == 0 && NEAR(settings.controlScale, 1.0),
           "in-game reset did not reset live rendering and controls");
     CHECK(settings.renderScalePct == 85 && [[NSData dataWithContentsOfFile:f.prefs] isEqualToData:graphicsNow],
           "in-game reset touched render scale or SkyrimPrefs.ini");
@@ -2675,7 +2695,7 @@ static void TestSettingsScreen(void) {
     [NSFileManager.defaultManager removeItemAtPath:gone error:NULL];
     gAlert = nil;
     Tap(CellTitled(t, @"Quality preset"), 3);
-    CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Apply Very High?"], "choosing Very High over the shipped default did not ask");
+    CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Apply Ultra?"], "choosing Ultra over the shipped default did not ask");
     Press(gAlert, @"Apply");                                               // the file is gone, so the write fails
     CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Could not save"], "a failed write did not say so (alert %s)", gAlert.title.UTF8String);
     CheckAlertNoCrashTalk("could not save", gAlert);

@@ -32,6 +32,19 @@ static inline unsigned skyrim_thermal_target(SkyrimThermalPacing *s, uint64_t no
     return s->target;
 }
 
+// Keep the user preference separate from thermal hysteresis. Going back to
+// Performance must never clear a cooldown, and a cool device must stay capped
+// in Battery mode. The unpaced diagnostic overrides both.
+static inline unsigned skyrim_frame_target(unsigned limit, unsigned thermal_limit,
+                                           int novsync) {
+    if (novsync) return 0;
+    return limit == 30 || thermal_limit == 30 ? 30u : 60u;
+}
+
+static inline int skyrim_frame_needs_duration(unsigned target, int refresh_hz) {
+    return target == 30 || (target == 60 && refresh_hz > 62);
+}
+
 static inline uint64_t skyrim_frame_delay(uint64_t previous, uint64_t now, unsigned fps) {
     if (!previous || !fps || now < previous) return 0;
     uint64_t period = (1000000000ull + fps - 1) / fps;

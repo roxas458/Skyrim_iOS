@@ -38,11 +38,15 @@
 
 static BOOL depth_renderable(MTLPixelFormat f);
 
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+#include "FNVDisplay.h"
+#else
 extern unsigned fnv_output_width(void);
 extern unsigned fnv_output_height(void);
 extern int fnv_display_refresh(void);
 extern int fnv_graphics_upscaler(void);
 extern int fnv_graphics_aa(void);
+#endif
 
 // ---- guest object layout (mirrors d3d9.c) ---------------------------------------------------------
 #define OBJ_KIND(o) G32((o) + 8)
@@ -667,35 +671,39 @@ typedef struct {
     uint64_t presents, present_ns, drawable_ns, inflight_ns, upload_peak;
 } FramePerf;
 static FramePerf frame_perf;
-static SkyrimThermalPacing thermal_pacing;
 static unsigned target_fps = 60;
-static int pacing_novsync = -1;
-static int pacing_adaptive = -1;
-static uint64_t pacing_sample_ns;
-static int pacing_sample_valid;
 
 // Only the serialized presenter updates this state. Offscreen benchmarks and
 // desktop builds retain their original 60 Hz target unless explicitly uncapped.
-static void refresh_frame_target(uint64_t now) {
+static void refresh_frame_target(uint64_t now, unsigned limit) {
+    static int pacing_novsync = -1;
+    static NSInteger thermal;
+    static int low_power;
+    unsigned thermal_limit = 60;
     if (pacing_novsync < 0) pacing_novsync = getenv("FNV_NOVSYNC") != NULL;
-    if (pacing_adaptive < 0) pacing_adaptive = getenv("FNV_DISABLE_THERMAL_PACING") == NULL;
-    if (pacing_novsync) { target_fps = 0; return; }
+    if (!layer) limit = 60;
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(FNV_PROBE)
-    if (layer && pacing_adaptive) {
-        if (pacing_sample_valid && now >= pacing_sample_ns &&
-            now - pacing_sample_ns < 1000000000ull) return;
-        pacing_sample_ns = now; pacing_sample_valid = 1;
-        NSProcessInfo *process = NSProcessInfo.processInfo;
-        unsigned next = skyrim_thermal_target(&thermal_pacing, now,
-            (int)process.thermalState, process.lowPowerModeEnabled);
-        if (next != target_fps)
-            fprintf(stderr, "[pacing] target=%u thermal=%ld low_power=%d\n",
-                    next, (long)process.thermalState, (int)process.lowPowerModeEnabled);
-        target_fps = next;
-        return;
+    static SkyrimThermalPacing pacing;
+    static int adaptive = -1;
+    if (adaptive < 0) adaptive = getenv("FNV_DISABLE_THERMAL_PACING") == NULL;
+    if (layer && adaptive && !pacing_novsync) {
+        // Poll the OS at most once per second, but apply the UI cap every frame.
+        if (!pacing.target || now < pacing.last_sample || now - pacing.last_sample >= 1000000000ull) {
+            NSProcessInfo *process = NSProcessInfo.processInfo;
+            thermal = process.thermalState;
+            low_power = process.lowPowerModeEnabled;
+            skyrim_thermal_target(&pacing, now, (int)thermal, low_power);
+        }
+        thermal_limit = pacing.target;
     }
+#else
+    (void)now;
 #endif
-    target_fps = 60;
+    unsigned next = skyrim_frame_target(limit, thermal_limit, pacing_novsync);
+    if (next != target_fps)
+        fprintf(stderr, "[pacing] target=%u thermal=%ld low_power=%d limit=%u\n",
+                next, (long)thermal, low_power, limit);
+    target_fps = next;
 }
 static uint64_t perf_gpu_ns, perf_gpu_count, perf_gpu_unavailable, perf_last_stall;
 static pthread_mutex_t perf_gpu_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2450,7 +2458,8 @@ static void rec_frame(id<MTLTexture> src) {
 static id<MTLTexture> resolve_1x_tex;
 static id<MTLTexture> resolve_to_1x(id<MTLTexture> src) {
     if (!src || src.sampleCount <= 1) return src;
-    if (!resolve_1x_tex || resolve_1x_tex.width != src.width || resolve_1x_tex.height != src.height) {
+    if (!resolve_1x_tex || resolve_1x_tex.width != src.width || resolve_1x_tex.height != src.height ||
+        resolve_1x_tex.pixelFormat != src.pixelFormat) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:src.pixelFormat width:src.width height:src.height mipmapped:NO];
         d.storageMode = MTLStorageModePrivate;
         d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -2467,7 +2476,7 @@ static int smaa_init_failed;
 
 static int smaa_ensure_pipelines(void) {
     if (smaa_init_failed) return 0;
-    if (smaa_edge_pso) return 1;
+    if (smaa_edge_pso) return smaa_nearest_samp && smaa_linear_samp;
     NSString *src =
         @"#include <metal_stdlib>\nusing namespace metal;\n"
         "struct SV { float4 p [[position]]; float2 uv; };\n"
@@ -2615,7 +2624,7 @@ static int smaa_ensure_pipelines(void) {
     smaa_nearest_samp = [dev newSamplerStateWithDescriptor:sd];
     sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
     smaa_linear_samp = [dev newSamplerStateWithDescriptor:sd];
-    return 1;
+    return smaa_nearest_samp && smaa_linear_samp;
 }
 
 static id<MTLTexture> smaa_make_rt(MTLPixelFormat pf, NSUInteger w, NSUInteger h) {
@@ -2628,13 +2637,17 @@ static id<MTLTexture> smaa_make_rt(MTLPixelFormat pf, NSUInteger w, NSUInteger h
 static id<MTLTexture> run_smaa(id<MTLTexture> src) {
     if (!src || src.pixelFormat != MTLPixelFormatBGRA8Unorm || !smaa_ensure_pipelines()) return src;
     NSUInteger w = src.width, h = src.height;
-    if (!smaa_edges || smaa_edges.width != w || smaa_edges.height != h) {
+    if (!smaa_edges || !smaa_weights || !smaa_out || smaa_edges.width != w || smaa_edges.height != h) {
         smaa_edges = smaa_make_rt(MTLPixelFormatRG8Unorm, w, h);
         smaa_weights = smaa_make_rt(MTLPixelFormatRGBA8Unorm, w, h);
         smaa_out = smaa_make_rt(MTLPixelFormatBGRA8Unorm, w, h);
+        if (!smaa_edges || !smaa_weights || !smaa_out) {
+            smaa_edges = smaa_weights = smaa_out = nil;
+            return src;
+        }
     }
-    if (!smaa_edges || !smaa_weights || !smaa_out) return src;
     end_pass(); ensure_cmd();
+    if (!cmd) return src;
 
     // Pass 1: Edge detection
     MTLRenderPassDescriptor *rp1 = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -2642,6 +2655,7 @@ static id<MTLTexture> run_smaa(id<MTLTexture> src) {
     rp1.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     rp1.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e1 = [cmd renderCommandEncoderWithDescriptor:rp1];
+    if (!e1) return src;
     [e1 setRenderPipelineState:smaa_edge_pso];
     [e1 setFragmentTexture:src atIndex:0];
     [e1 setFragmentSamplerState:smaa_nearest_samp atIndex:0];
@@ -2654,6 +2668,7 @@ static id<MTLTexture> run_smaa(id<MTLTexture> src) {
     rp2.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     rp2.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e2 = [cmd renderCommandEncoderWithDescriptor:rp2];
+    if (!e2) return src;
     [e2 setRenderPipelineState:smaa_weight_pso];
     [e2 setFragmentTexture:smaa_edges atIndex:0];
     [e2 setFragmentSamplerState:smaa_nearest_samp atIndex:0];
@@ -2666,6 +2681,7 @@ static id<MTLTexture> run_smaa(id<MTLTexture> src) {
     rp3.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     rp3.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e3 = [cmd renderCommandEncoderWithDescriptor:rp3];
+    if (!e3) return src;
     [e3 setRenderPipelineState:smaa_blend_pso];
     [e3 setFragmentTexture:src atIndex:0];
     [e3 setFragmentTexture:smaa_weights atIndex:1];
@@ -2756,12 +2772,13 @@ static id<MTLTexture> run_fxaa(id<MTLTexture> src) {
     }
     if (!fxaa_out) return src;
     end_pass(); ensure_cmd();
-    if (!cmd) return;
+    if (!cmd) return src;
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture = fxaa_out;
     rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e = [cmd renderCommandEncoderWithDescriptor:rp];
+    if (!e) return src;
     [e setRenderPipelineState:fxaa_pso];
     [e setFragmentTexture:src atIndex:0];
     [e setFragmentSamplerState:fxaa_samp atIndex:0];
@@ -2784,6 +2801,21 @@ static id<MTLTexture> linear_out;
 static NSUInteger linear_out_w, linear_out_h;
 static NSUInteger mfx_in_w, mfx_in_h, mfx_out_w, mfx_out_h;
 static MTLPixelFormat mfx_in_fmt;
+
+// Drop the previous mode's full-size textures. Standard command buffers retain
+// their in-flight resources, so changing a live setting needs no GPU wait.
+static void select_postprocess(int aa, int upscaler) {
+    static int previous_aa = -1, previous_upscaler = -1;
+    if (aa == previous_aa && upscaler == previous_upscaler) return;
+    if (aa != 1) smaa_edges = smaa_weights = smaa_out = nil;
+    if (aa != 2) fxaa_out = nil;
+    if (upscaler != 1) {
+        mfx_scaler = nil;
+        mfx_out = nil;
+    }
+    previous_aa = aa;
+    previous_upscaler = upscaler;
+}
 
 static id<MTLTexture> run_metalfx_spatial(id<MTLTexture> src, NSUInteger outW, NSUInteger outH, id<MTLTexture> directTarget) {
     if (!src || !outW || !outH) return nil;
@@ -2832,6 +2864,7 @@ static id<MTLTexture> run_metalfx_spatial(id<MTLTexture> src, NSUInteger outW, N
         dst = mfx_out;
     }
     end_pass(); ensure_cmd();
+    if (!cmd) return nil;
     mfx_scaler.colorTexture = src;
     mfx_scaler.inputContentWidth = src.width;
     mfx_scaler.inputContentHeight = src.height;
@@ -2935,7 +2968,14 @@ void host_pump_events(void) { fnv_wait_active(); }
 static void d3d_backend_present_impl(D3DState *s) {
     @autoreleasepool {
         uint64_t present_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-        refresh_frame_target(present_start);
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+        FNVGraphicsSnapshot graphics = fnv_graphics_snapshot();
+        int aa = graphics.aa, upscaler = graphics.upscaler;
+        refresh_frame_target(present_start, graphics.fps_limit);
+#else
+        int aa = fnv_graphics_aa(), upscaler = fnv_graphics_upscaler();
+        refresh_frame_target(present_start, 60);
+#endif
         uint64_t present_thread = 0; pthread_threadid_np(NULL, &present_thread);
         // A frame's compiling happens in its draws, which are over by the time Present is
         // entered. The old baseline was taken here and read again a few lines below, so it
@@ -2976,12 +3016,13 @@ static void d3d_backend_present_impl(D3DState *s) {
         NSUInteger outW = drawable ? drawable.texture.width : (fnv_output_width() ? fnv_output_width() : s->width);
         NSUInteger outH = drawable ? drawable.texture.height : (fnv_output_height() ? fnv_output_height() : s->height);
         id<MTLTexture> final_tex = bb ? bb.tex : nil;
+        select_postprocess(aa, upscaler);
         if (final_tex && final_tex.sampleCount > 1) final_tex = resolve_to_1x(final_tex);
-        if (final_tex && fnv_graphics_aa() == 1) final_tex = run_smaa(final_tex) ?: final_tex;
-        else if (final_tex && fnv_graphics_aa() == 2) final_tex = run_fxaa(final_tex) ?: final_tex;
+        if (final_tex && aa == 1) final_tex = run_smaa(final_tex) ?: final_tex;
+        else if (final_tex && aa == 2) final_tex = run_fxaa(final_tex) ?: final_tex;
         int do_dump = want_dump(s->frames + 1) || input_take_dump_request();
         int presented_directly = 0;
-        if (final_tex && (final_tex.width != outW || final_tex.height != outH) && fnv_graphics_upscaler() == 1) {
+        if (final_tex && (final_tex.width != outW || final_tex.height != outH) && upscaler == 1) {
             id<MTLTexture> direct = (drawable && !do_dump && !rec_on) ? drawable.texture : nil;
             id<MTLTexture> up = run_metalfx_spatial(final_tex, outW, outH, direct);
             if (up) {
@@ -2989,7 +3030,7 @@ static void d3d_backend_present_impl(D3DState *s) {
                 if (direct && up == direct) presented_directly = 1;
             }
         }
-        if (!drawable && final_tex && fnv_graphics_upscaler() != 1 &&
+        if (!drawable && final_tex &&
             (final_tex.width != outW || final_tex.height != outH)) {
             if (!linear_out || linear_out_w != outW || linear_out_h != outH) {
                 MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
@@ -3006,7 +3047,7 @@ static void d3d_backend_present_impl(D3DState *s) {
         if (drawable && final_tex && !presented_directly) blit(final_tex, drawable.texture, 0, 0, 1);
         if (final_tex) rec_frame(final_tex);
         if (drawable) {
-            if (target_fps == 30 || (target_fps == 60 && fnv_display_refresh() > 62)) {
+            if (skyrim_frame_needs_duration(target_fps, fnv_display_refresh())) {
                 // Use Metal's scheduling rather than sleeping on a VSync surface.
                 [cmd presentDrawable:drawable afterMinimumDuration:1.0 / (double)target_fps];
             } else {

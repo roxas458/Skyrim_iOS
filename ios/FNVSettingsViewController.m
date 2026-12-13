@@ -4,6 +4,7 @@
 #import "FNVLayoutStore.h"
 #include "FNVDisplay.h"
 #include "FNVPad.h"
+#include <stdlib.h>
 
 // ---- rows ---------------------------------------------------------------------------------
 // The screen is a list of small descriptions of rows, not a pile of controls wired by hand:
@@ -211,7 +212,7 @@ static CGSize OutputSize(void) { return CGSizeMake(fnv_output_width(), fnv_outpu
 
 static const FNVQualityPreset kPresetValues[] = { FNVPresetLow, FNVPresetMedium, FNVPresetHigh, FNVPresetVeryHigh };
 static NSArray<NSNumber *> *PresetValues(void) { return @[@0, @1, @2, @3]; }
-static NSArray<NSString *> *PresetTitles(void) { return @[@"Low", @"Medium", @"High", @"Very High"]; }
+static NSArray<NSString *> *PresetTitles(void) { return @[@"Low", @"Medium", @"High", @"Ultra"]; }
 
 // A number for the "running with" half of a note. The launch value can be absent: the shipped
 // default file has no iShadowMapResolution, and the game then uses a value of its own.
@@ -305,7 +306,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
         text:^NSString *(double v){ return isnan(v) ? @"Not set" : [NSString stringWithFormat:@"%.0f", v]; }
         note:^NSString *{
             double run = [g valueOfKnob:FNVKnobShadowDistance atLaunch:YES];
-            return Pending(@"How far from you shadows are drawn. The presets use 2000 (Low), 2500 (Medium), 4000 (High) and 8000 (Very High).",
+            return Pending(@"How far from you shadows are drawn. The presets use 2000 (Low), 2500 (Medium), 4000 (High) and 8000 (Ultra).",
                            showPending && [g knobChangedSinceLaunch:FNVKnobShadowDistance], Running(run, @"%.0f"));
         }];
     shDist.commitOnRelease = YES;
@@ -319,7 +320,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
             { FNVGroupDrawDistance, @"How far objects, actors and items stay visible before fading out, how far terrain detail reaches, and when meshes switch to simpler versions." },
             { FNVGroupTrees, @"How far away trees are loaded, and where they switch to their simpler version." },
             { FNVGroupGrass, @"Where grass starts to fade out, and whether the game uses its 3.0 grass shader. Low sets the fade distance to 0." },
-            { FNVGroupWater, @"What the water reflects. Low: the sky only. Medium: the land. High: land, trees and objects. Very High: all of them and the sky." },
+            { FNVGroupWater, @"Low reflects the sky. Medium reflects land. High adds trees and objects. Ultra reflects all four." },
         };
         for (size_t i = 0; i < sizeof groups / sizeof groups[0]; i++) {
             FNVGraphicsGroup grp = groups[i].group; NSString *text = groups[i].note;
@@ -384,16 +385,44 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
 // there; this only says why they snapped back.
 - (void)reportWriteFailure {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Could not save"
-        message:@"SkyrimPrefs.ini was not changed. The settings shown are what the file holds."
+        message:@"Could not verify the changes to SkyrimPrefs.ini. Check the file and available storage."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
+static NSString *FrameLimitNote(void) {
+    if (getenv("FNV_NOVSYNC")) return @"The launch environment disables frame limiting for diagnostics.";
+#if TARGET_OS_MACCATALYST || defined(FNV_PROBE)
+    return @"Battery limits presentation to 30 FPS. Performance allows up to 60 FPS.";
+#else
+    if (getenv("FNV_DISABLE_THERMAL_PACING"))
+        return @"The launch environment disables automatic adjustments. The selected FPS limit still applies.";
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    NSString *state = @"Unknown";
+    switch (process.thermalState) {
+        case NSProcessInfoThermalStateNominal:  state = @"Nominal"; break;
+        case NSProcessInfoThermalStateFair:     state = @"Fair"; break;
+        case NSProcessInfoThermalStateSerious:  state = @"Serious"; break;
+        case NSProcessInfoThermalStateCritical: state = @"Critical"; break;
+    }
+    return [NSString stringWithFormat:
+        @"Thermal state · %@\nLow Power Mode · %@\nLow Power Mode or serious heat limits presentation to 30 FPS. "
+         "Performance can return to 60 FPS after 20 seconds at nominal temperature with Low Power Mode off.",
+        state, process.lowPowerModeEnabled ? @"On" : @"Off"];
+#endif
+}
+
 - (void)buildRows {
     FNVSettings *s = FNVSettings.shared;
-    BOOL isLauncher = (_mode == FNVSettingsModeLauncher);
+    BOOL isLauncher = (_mode != FNVSettingsModeInGame);
     __weak typeof(self) weak = self;
+
+    FNVRow *limit = [self segmentsTitled:@"FPS limit"
+        options:@[@"Battery · 30", @"Performance · 60"] values:@[@30, @60]
+        get:^double{ return (double)s.fpsLimit; }
+        set:^(double v){ s.fpsLimit = (NSInteger)v; }
+        note:^NSString *{ return FrameLimitNote(); }];
 
     FNVRow *up = [self segmentsTitled:@"Upscaler"
         options:@[@"Bilinear", @"MetalFX Spatial"] values:@[@0, @1]
@@ -438,7 +467,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
                 CGSize in = [FNVSettings renderSizeForScale:s.renderScalePct output:out];
                 NSString *size = in.width ? [NSString stringWithFormat:@"%.0f × %.0f, scaled to %.0f × %.0f. ",
                                              in.width, in.height, out.width, out.height] : @"";
-                return [size stringByAppendingString:@"Sets the resolution the game creates its renderer at on launch. Lowering it costs sharpness and buys little speed on iPad."];
+                return [size stringByAppendingString:@"Applies when you tap Play. Lower resolutions reduce pixel workload and can soften fine details."];
             }];
 
         FNVRow *resetDisplay = [FNVRow new];
@@ -446,6 +475,14 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
         resetDisplay.title = @"Reset Display Settings";
         resetDisplay.destructive = YES;
         resetDisplay.action = ^{ [weak confirmReset]; };
+
+        if (_mode == FNVSettingsModePerformance) {
+            add(@"Frame pacing", @[limit], @"The FPS limit sets a maximum. Actual frame rate depends on the scene and device.");
+            add(@"Rendering", @[scale, up, aa], @"These settings are shared with Graphics Settings.");
+            add(@"", @[resetDisplay], @"Restores the 60 FPS limit, 65% render scale, MetalFX and no anti-aliasing.");
+            _titles = titles; _sections = sections; _footers = footers;
+            return;
+        }
 
         NSArray<FNVRow *> *detail = nil;
         NSArray<FNVRow *> *presetSection = [self presetRows:&detail];
@@ -455,7 +492,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
             : @"");
         if (detail.count)
             add(@"Detail", detail, @"Anti-aliasing is set under Rendering; the anti-aliasing lines in the preset files are not used.");
-        add(@"Rendering", @[scale, up, aa], @"Render scale is written to SkyrimPrefs.ini when you tap Play. Upscaler and anti-aliasing can also be adjusted in-game.");
+        add(@"Rendering", @[scale, up, aa, limit], @"Render scale is written to SkyrimPrefs.ini when you tap Play. FPS limit, upscaler and anti-aliasing can also be adjusted in-game.");
 
         FNVRow *cloudLimit = [self segmentsTitled:@"Saves to sync"
             options:@[@"Auto + 3", @"Auto + 5", @"Auto + 10", @"All"]
@@ -510,7 +547,7 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
             }
         }
         add(@"Steam Cloud", cloudRows, cloudFooter);
-        add(@"", @[resetDisplay], @"Resets render scale, upscaler and anti-aliasing to their defaults. Your SkyrimPrefs.ini game graphics are kept.");
+        add(@"", @[resetDisplay], @"Resets FPS limit, render scale, upscaler and anti-aliasing to their defaults. Your SkyrimPrefs.ini game graphics are kept.");
     } else {
         // ---- In-game mode: live settings only (no restart-required graphics settings) ----
         FNVRow *vis = [self segmentsTitled:@"On-screen controls"
@@ -580,19 +617,20 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
         reset.kind = FNVRowAction; reset.title = @"Reset Settings to Defaults"; reset.destructive = YES;
         reset.action = ^{ [weak confirmReset]; };
 
-        add(@"Rendering", @[up, aa],
-            @"Upscaler and anti-aliasing apply at once. Quality presets, texture detail, shadows, draw distances and render scale are configured in the launcher before starting the game.");
+        add(@"Rendering", @[limit, up, aa],
+            @"FPS limit, upscaler and anti-aliasing apply at once. Quality presets, texture detail, shadows, draw distances and render scale are configured in the launcher before starting the game.");
         add(@"On-screen controls", @[vis, size, opacity, cameraMode, look, radius, deadZone, haptics], @"");
         add(@"Layout", @[edit], @"Move, resize or hide individual buttons, separately for play and for menus.");
         add(@"", @[reset],
-            @"Resets upscaler, anti-aliasing and the controls on this screen. It does not touch render scale, game graphics in SkyrimPrefs.ini or your control layout; reset that from the layout editor.\n\nThis screen opens from the Settings button in the top right of the main menu and of every in-game menu (press Menu in play to get to one). It is never on screen during play, so it cannot be hit in a fight.");
+            @"Resets FPS limit, upscaler, anti-aliasing and controls on this screen. Render scale, game graphics in SkyrimPrefs.ini and your control layout are kept.");
     }
     _titles = titles; _sections = sections; _footers = footers;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = (_mode == FNVSettingsModeLauncher) ? @"Graphics Settings" : @"Settings";
+    self.title = _mode == FNVSettingsModePerformance ? @"Performance" :
+                 _mode == FNVSettingsModeLauncher ? @"Graphics Settings" : @"Settings";
     self.navigationItem.rightBarButtonItem =
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                                                       target:self action:@selector(done)];
@@ -610,6 +648,15 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
     // A preset moves a dozen rows at once, and the controls must follow the file, not the tap.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh)
         name:FNVGameGraphicsDidChangeNotification object:nil];
+    for (NSNotificationName name in @[NSProcessInfoThermalStateDidChangeNotification,
+                                      NSProcessInfoPowerStateDidChangeNotification]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(powerChanged:) name:name object:nil];
+    }
+}
+
+- (void)powerChanged:(NSNotification *)notification {
+    // NSProcessInfo notifications can arrive on a worker thread.
+    dispatch_async(dispatch_get_main_queue(), ^{ [self refresh]; });
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -670,11 +717,11 @@ static NSString *Pending(NSString *plain, BOOL changed, NSString *runningWith) {
 }
 
 - (void)confirmReset {
-    BOOL isLauncher = (_mode == FNVSettingsModeLauncher);
+    BOOL isLauncher = (_mode != FNVSettingsModeInGame);
     UIAlertController *a = [UIAlertController alertControllerWithTitle:(isLauncher ? @"Reset display settings?" : @"Reset settings?")
         message:(isLauncher
-                 ? @"Render scale, upscaler and anti-aliasing go back to their defaults. The game graphics (SkyrimPrefs.ini) are kept."
-                 : @"Upscaler, anti-aliasing and the control settings go back to their defaults. Render scale, game graphics (SkyrimPrefs.ini) and your control layout are kept.")
+                 ? @"FPS limit, render scale, upscaler and anti-aliasing go back to their defaults. The game graphics (SkyrimPrefs.ini) are kept."
+                 : @"FPS limit, upscaler, anti-aliasing and controls go back to their defaults. Render scale, game graphics (SkyrimPrefs.ini) and your control layout are kept.")
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {

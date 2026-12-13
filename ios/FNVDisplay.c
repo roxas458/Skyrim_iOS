@@ -1,4 +1,5 @@
 #include "FNVDisplay.h"
+#include <stdatomic.h>
 
 // Configured on the UI thread before the guest starts.
 //
@@ -9,8 +10,11 @@
 static unsigned width = 1280, height = 720, client_width = 1280, client_height = 720;
 static unsigned output_width = 0, output_height = 0;
 static int display_refresh_hz = 60;
-static int graphics_upscaler = 1; // 0 = Bilinear, 1 = MetalFX Spatial
-static int graphics_aa = 0;       // 0 = Off, 1 = SMAA, 2 = FXAA
+
+// Unlike the dimensions, live rendering options change while Metal reads them
+// on a different thread. A single atomic word publishes a coherent snapshot
+// without synchronizing any other state. Defaults: MetalFX, AA off, 60 FPS.
+static _Atomic uint32_t live_graphics = 1u | (60u << 8);
 
 void fnv_display_configure_scaled(unsigned native_w, unsigned native_h, unsigned scale_pct) {
     if (!native_w || !native_h) return;
@@ -59,12 +63,21 @@ unsigned fnv_client_height(void) { return client_height; }
 void fnv_display_set_refresh(int hz) { if (hz > 0) display_refresh_hz = hz; }
 int fnv_display_refresh(void) { return display_refresh_hz; }
 
-void fnv_graphics_configure(int upscaler, int aa) {
-    graphics_upscaler = upscaler;
-    graphics_aa = aa;
+void fnv_graphics_set_live(int upscaler, int aa, unsigned fps_limit) {
+    uint32_t value = (upscaler == 1) |
+                     ((aa == 1 || aa == 2 ? (uint32_t)aa : 0u) << 1) |
+                     ((fps_limit == 30 ? 30u : 60u) << 8);
+    atomic_store_explicit(&live_graphics, value, memory_order_relaxed);
 }
-int fnv_graphics_upscaler(void) { return graphics_upscaler; }
-int fnv_graphics_aa(void) { return graphics_aa; }
+FNVGraphicsSnapshot fnv_graphics_snapshot(void) {
+    uint32_t value = atomic_load_explicit(&live_graphics, memory_order_relaxed);
+    return (FNVGraphicsSnapshot){ (int)(value & 1u), (int)((value >> 1) & 3u), value >> 8 };
+}
+void fnv_graphics_configure(int upscaler, int aa) {
+    fnv_graphics_set_live(upscaler, aa, fnv_graphics_snapshot().fps_limit);
+}
+int fnv_graphics_upscaler(void) { return fnv_graphics_snapshot().upscaler; }
+int fnv_graphics_aa(void) { return fnv_graphics_snapshot().aa; }
 
 // Keep the established guest adapter identity stable. Skyrim's startup compares it
 // with sD3DDevice before deciding whether to tear down workers and invoke the launcher.
