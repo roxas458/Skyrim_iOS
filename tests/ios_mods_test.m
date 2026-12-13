@@ -23,9 +23,10 @@ uint32_t handle_new(int type, void *object) {
 }
 void *handle_get(uint32_t h, int type) { return (h > 0 && h < 64 && g_types[h] == type) ? g_objs[h] : NULL; }
 int handle_type(uint32_t h) { return (h > 0 && h < 64) ? g_types[h] : 0; }
+void file_close_obj(void *obj);
 void handle_close(uint32_t h) {
     if (h > 0 && h < 64 && g_objs[h]) {
-        if (g_types[h] == H_FILE) { close(*(int *)g_objs[h]); free(g_objs[h]); }
+        if (g_types[h] == H_FILE) file_close_obj(g_objs[h]);
         g_objs[h] = NULL; g_types[h] = 0;
     }
 }
@@ -450,6 +451,23 @@ static void TestModManagerConflictsLoadOrderAndVFS(NSString *fixtureDir) {
         (void)i; (void)s; return [p.filename.lowercaseString isEqualToString:@"fiss.esp"];
     }];
     CHECK(fissIdx != NSNotFound && mgr.plugins[fissIdx].enabled, "FISS.esp should be present and enabled after pack install");
+    NSURL *incomplete = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"incomplete.zip"]];
+    __block BOOL rejected = NO;
+    NSUInteger installed = mgr.mods.count;
+    [mgr installSKSEPluginPackFromArchiveAtURL:incomplete completion:^(FNVModEntry *mod, NSError *err) {
+        rejected = !mod && err;
+    }];
+    WaitRunLoopUntil(^BOOL{ return rejected; }, 3.0);
+    CHECK(rejected && mgr.mods.count == installed && mgr.hasLatestSKSEPluginPackInstalled,
+          "Incomplete replacement changed installed plugin pack");
+    rejected = NO;
+    [mgr installSKSEScriptsFromArchiveAtURL:incomplete progress:nil completion:^(FNVModEntry *mod, NSError *err) {
+        rejected = !mod && err;
+    }];
+    WaitRunLoopUntil(^BOOL{ return rejected; }, 3.0);
+    CHECK(rejected && mgr.mods.count == installed && mgr.hasSKSEScriptsInstalled,
+          "Incomplete replacement changed installed scripts");
+
 }
 
 int main(int argc, char **argv) {

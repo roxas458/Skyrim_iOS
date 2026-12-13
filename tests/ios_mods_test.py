@@ -132,6 +132,8 @@ def main():
             zf.writestr('SSEMod.esp', build_tes4_plugin(form_version=44, masters=['Skyrim.esm']))
             zf.writestr('SKSE/Plugins/ExamplePlugin.dll', b'MZ')
 
+        with zipfile.ZipFile(tdir / 'incomplete.zip', 'w') as archive:
+            archive.writestr('Scripts/Helper.pex', b'synthetic')
         # 6. Synthetic official SKSE 1.7.3 package (exe + dll + Data/Scripts/*.pex + .psc)
         with zipfile.ZipFile(tdir / 'skse_1_07_03.zip', 'w') as zf:
             zf.writestr('skse_1_07_03/skse_loader.exe', b'MZ')

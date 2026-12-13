@@ -66,6 +66,8 @@ FOUNDATION_EXPORT FNVTES4PluginInfo * _Nullable FNVParseTES4PluginAtPath(NSStrin
 @property (nonatomic, copy, readonly, nullable) NSURL *gameRoot;
 @property (nonatomic, copy, readonly) NSArray<FNVModEntry *> *mods;       // ordered lowest -> highest priority
 @property (nonatomic, copy, readonly) NSArray<FNVPluginEntry *> *plugins; // ordered load order (00..FF)
+/// Latest configuration read or write failure. A failed edit reloads persisted state.
+@property (nonatomic, readonly, nullable) NSError *configurationError;
 @property (nonatomic, readonly) NSUInteger enabledModCount;
 @property (nonatomic, readonly) NSUInteger enabledPluginCount;
 
