@@ -42,6 +42,8 @@
     NSMutableArray<FNVControlView *> *_controls;
     UIView *_stickRing, *_stickThumb;
     CADisplayLink *_tick;
+    NSMutableArray<NSNumber *> *_typedKeys;
+    NSUInteger _typingGeneration;
     FNVTextEntry _textEntry;  // follows the game's text-field count; see -followTextField
     int _textSeen;            // the last reading of that count, 2 until there has been one: for the log
     BOOL _raiseFailLogged;    // one line per field that could not get the keyboard, not one per retry
@@ -539,6 +541,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self releaseTouches:t preserveTap:NO]; }
 
 - (void)resetTouches {
+    [self cancelTyping];
     // Drop the latches first, so the loop below really does release every button rather than
     // toggling a latched one back on.
     for (NSUInteger i = 0; i < kFNVControlCount; i++) {
@@ -702,6 +705,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 // already has it. On the iPad it is harmless: the controller is not a text input, so no keyboard
 // shows.
 - (void)putKeyboardAway {
+    [self cancelTyping];
     [self resignFirstResponder];
     for (UIResponder *r = self.nextResponder; r; r = r.nextResponder) {
         if ([r isKindOfClass:UIViewController.class]) {
@@ -711,48 +715,36 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
 }
 
-static const uint8_t kLetterDIK[26] = {
-    0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
-    0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C };
-
-static int FNVDikForChar(unichar c, int *shift) {
-    *shift = 0;
-    if (c >= 'a' && c <= 'z') return kLetterDIK[c - 'a'];
-    if (c >= 'A' && c <= 'Z') { *shift = 1; return kLetterDIK[c - 'A']; }
-    switch (c) {
-    case '1': return 0x02;  case '2': return 0x03;  case '3': return 0x04;  case '4': return 0x05;
-    case '5': return 0x06;  case '6': return 0x07;  case '7': return 0x08;  case '8': return 0x09;
-    case '9': return 0x0A;  case '0': return 0x0B;
-    case ' ': return 0x39;  case '\t': return 0x0F;
-    case '\n': case '\r': return 0x1C;
-    case '-': return 0x0C;  case '=': return 0x0D;  case '[': return 0x1A;  case ']': return 0x1B;
-    case ';': return 0x27;  case '\'': return 0x28; case '`': return 0x29;  case '\\': return 0x2B;
-    case ',': return 0x33;  case '.': return 0x34;  case '/': return 0x35;
-    case '!': *shift = 1; return 0x02;  case '@': *shift = 1; return 0x03;
-    case '#': *shift = 1; return 0x04;  case '$': *shift = 1; return 0x05;
-    case '%': *shift = 1; return 0x06;  case '^': *shift = 1; return 0x07;
-    case '&': *shift = 1; return 0x08;  case '*': *shift = 1; return 0x09;
-    case '(': *shift = 1; return 0x0A;  case ')': *shift = 1; return 0x0B;
-    case '_': *shift = 1; return 0x0C;  case '+': *shift = 1; return 0x0D;
-    case '{': *shift = 1; return 0x1A;  case '}': *shift = 1; return 0x1B;
-    case ':': *shift = 1; return 0x27;  case '"': *shift = 1; return 0x28;
-    case '~': *shift = 1; return 0x29;  case '|': *shift = 1; return 0x2B;
-    case '<': *shift = 1; return 0x33;  case '>': *shift = 1; return 0x34;
-    case '?': *shift = 1; return 0x35;
-    default: return 0;
-    }
+// Keep each down and up visible for at least one 30 Hz poll. In particular,
+// a second copy of the same key must not merge with a held first copy.
+- (void)cancelTyping {
+    ++_typingGeneration;
+    unsigned current = _typedKeys.firstObject.unsignedIntValue;
+    if (current) input_key(current & 255, 0);
+    if (current & 256) input_key(0x2A, 0);
+    [_typedKeys removeAllObjects];
 }
 
-// The guest polls once per frame, so the key is held briefly rather than pressed and released
-// inside one turn of the run loop, which a poll could miss.
-- (void)tapKey:(int)dik shift:(int)shift {
-    if (!dik) return;
-    if (shift) input_key(0x2A, 1);
-    input_key(dik, 1);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)),
-                   dispatch_get_main_queue(), ^{
-        input_key(dik, 0);
-        if (shift) input_key(0x2A, 0);
+- (void)typeNextKey {
+    unsigned current = _typedKeys.firstObject.unsignedIntValue;
+    if (!current) return;
+    if (current & 256) input_key(0x2A, 1);
+    input_key(current & 255, 1);
+    NSUInteger generation = _typingGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        FNVGameplayTouchView *view = weakSelf;
+        if (!view || view->_typingGeneration != generation) return;
+        input_key(current & 255, 0);
+        if (current & 256) input_key(0x2A, 0);
+        // Keep the head in the queue until the gap ends so a paste or a
+        // new UIKit key callback cannot start a second concurrent sequence.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            FNVGameplayTouchView *owner = weakSelf;
+            if (!owner || owner->_typingGeneration != generation) return;
+            [owner->_typedKeys removeObjectAtIndex:0];
+            [owner typeNextKey];
+        });
     });
 }
 
@@ -777,12 +769,16 @@ static int FNVDikForChar(unichar c, int *shift) {
 - (UITextSpellCheckingType)spellCheckingType { return UITextSpellCheckingTypeNo; }
 
 - (void)insertText:(NSString *)text {
-    for (NSUInteger i = 0; i < text.length; i++) {
+    if (!_typedKeys) _typedKeys = [NSMutableArray array];
+    BOOL start = !_typedKeys.count;
+    for (NSUInteger i = 0; i < text.length && _typedKeys.count < 256; i++) {
         int shift = 0;
-        [self tapKey:FNVDikForChar([text characterAtIndex:i], &shift) shift:shift];
+        int dik = input_char_to_dik([text characterAtIndex:i], &shift);
+        if (dik) [_typedKeys addObject:@(dik | (shift << 8))];
     }
+    if (start) [self typeNextKey];
 }
-- (void)deleteBackward { [self tapKey:0x0E shift:0]; }
+- (void)deleteBackward { [self insertText:@"\b"]; }
 
 - (void)dealloc {
     [_tick invalidate];

@@ -293,6 +293,16 @@ static void raise_that_failed(void) {
 
 int main(int argc, char **argv) {
     fake_image();
+    for (unsigned ch = 32; ch <= 126; ++ch) {
+        int shift;
+        int dik = input_char_to_dik(ch, &shift);
+        CHECK(dik > 0 && input_vk_to_char(input_map_vk(dik, 1), shift) == (int)ch,
+              "keyboard mapping lost ASCII %u", ch);
+    }
+    int shift;
+    CHECK(input_char_to_dik(8, &shift) == 14 && !shift && input_char_to_dik(10, &shift) == 28 &&
+          !input_char_to_dik(0x2026, &shift), "control characters and unsupported text");
+
     if (argc > 1 && !strcmp(argv[1], "override")) {
         input_publish_image(host_image_base, IMAGE_SIZE);
         host_reads(1);

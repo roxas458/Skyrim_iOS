@@ -112,6 +112,30 @@ static const struct { uint8_t vk; char ch; } dikmap[256] = {
     [0x43] = {0x78, 0}, [0x44] = {0x79, 0}, [0x57] = {0x7A, 0}, [0x58] = {0x7B, 0}, [0xD3] = {0x2E, 0}, [0xC7] = {0x24, 0},
     [0xCF] = {0x23, 0}, [0xC9] = {0x21, 0}, [0xD1] = {0x22, 0}, [0x9C] = {0x0D, 13}, [0x3A] = {0x14, 0},
 };
+// Use the same US keyboard layout for UIKit -> DIK, ToUnicode and WM_CHAR.
+static unsigned char key_character(int dik, int shift) {
+    unsigned char ch = (unsigned char)dikmap[dik].ch;
+    if (!shift || !ch) return ch;
+    if (ch >= 'a' && ch <= 'z') return (unsigned char)(ch - 'a' + 'A');
+    static const char plain[] = "1234567890-=[]\\;'`,./";
+    static const char upper[] = "!@#$%^&*()_+{}|:\"~<>?";
+    _Static_assert(sizeof plain == sizeof upper, "keyboard layout");
+    const char *p = strchr(plain, ch);
+    return p ? (unsigned char)upper[p - plain] : ch;
+}
+
+int input_char_to_dik(unsigned ch, int *shift) {
+    *shift = 0;
+    if (ch == '\n') ch = '\r';
+    if (!ch || ch > 127 || ch == 27) return 0;
+    for (int dik = 1; dik < 256; dik++) {
+        if (!dikmap[dik].ch) continue;
+        if (key_character(dik, 0) == ch) return dik;
+        if (key_character(dik, 1) == ch) { *shift = 1; return dik; }
+    }
+    return 0;
+}
+
 void host_post_message(uint32_t msg, uint32_t wp, uint32_t lp) __attribute__((weak));
 void host_post_message(uint32_t msg, uint32_t wp, uint32_t lp) { (void)msg; (void)wp; (void)lp; }
 void input_key(int dik, int down) {
@@ -124,11 +148,8 @@ void input_key(int dik, int down) {
     if (!changed || !dikmap[dik].vk) return;
     uint32_t lp = 1u | ((uint32_t)(dik & 0x7F) << 16) | (dik & 0x80 ? 1u << 24 : 0) | (down ? 0 : 0xC0000000u);
     host_post_message(down ? 0x0100 : 0x0101, dikmap[dik].vk, lp);              // WM_KEYDOWN / WM_KEYUP
-    char ch = dikmap[dik].ch;
-    if (down && ch) {
-        if (shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-        host_post_message(0x0102, (uint8_t)ch, lp);                               // WM_CHAR
-    }
+    unsigned char ch = key_character(dik, shift);
+    if (down && ch) host_post_message(0x0102, ch, lp);                              // WM_CHAR
 }
 void input_mouse_move(int dx, int dy) {
     pthread_mutex_lock(&lk);
@@ -172,9 +193,7 @@ int input_vk_down(int vk) {
 }
 int input_vk_to_char(int vk, int shift) {
     for (int dik = 1; dik < 256; dik++) if (dikmap[dik].vk == vk && dikmap[dik].ch) {
-        char ch = dikmap[dik].ch;
-        if (shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-        return (unsigned char)ch;
+        return key_character(dik, shift);
     }
     return 0;
 }

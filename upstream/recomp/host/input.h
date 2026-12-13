@@ -23,6 +23,7 @@ int input_take_dump_request(void);
 uint32_t input_map_vk(uint32_t code, uint32_t map_type);
 int input_vk_down(int vk);
 int input_vk_to_char(int vk, int shift);
+int input_char_to_dik(unsigned ch, int *shift);
 
 // Number of Skyrim menus that are holding input, 0 during normal play, -1 if unknown.
 int fnv_menu_depth(void);
