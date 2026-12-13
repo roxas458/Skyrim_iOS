@@ -48,6 +48,11 @@ static inline void RET(CPU *c, uint32_t eax, int stdcall_args) {
 }
 
 // guest heap (lives inside the 4 GB guest space)
+// Win32 callers can handle an exhausted guest address space. Internal helpers
+// below still require a usable address or stop before writing to guest memory.
+uint32_t gheap_try_alloc(uint32_t size);
+uint32_t gheap_try_realloc(uint32_t p, uint32_t size);
+uint32_t gheap_try_pages(uint32_t size);
 uint32_t gmalloc(uint32_t size);
 void gfree(uint32_t p);
 uint32_t gsize(uint32_t p);

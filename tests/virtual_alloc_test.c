@@ -10,6 +10,16 @@
 #include <assert.h>
 uint8_t *MEM;uint32_t host_image_base=0x400000;
 static uint32_t allocate(uint32_t at,uint32_t bytes,uint32_t type){CPU c={0};SETREG(&c,R_ESP,0x1000);P32(0x1000,0x123456);P32(0x1004,at);P32(0x1008,bytes);P32(0x100c,type);P32(0x1010,4);VirtualAlloc_(&c);assert(REG(&c,R_ESP)==0x1014);return REG(&c,R_EAX);}
+#ifndef FNV_KERNEL_SOURCE_REFERENCE
+static uint32_t call(ShimFn shim, int nargs, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    CPU cpu = {0};
+    SETREG(&cpu, R_ESP, 0x1000);
+    P32(0x1004, a); P32(0x1008, b); P32(0x100c, c); P32(0x1010, d);
+    shim(&cpu);
+    assert(REG(&cpu, R_ESP) == (uint32_t)(0x1004 + 4 * nargs));
+    return REG(&cpu, R_EAX);
+}
+#endif
 int main(int argc,char **argv){
     assert(argc==2);MEM=fnv_reserve_guest();assert(MEM!=MAP_FAILED);P32(host_image_base+0x3c,0x80);P32(host_image_base+0x80+24+56,0x1000000);
     int ok=0;const char *mode=argv[1];
@@ -27,5 +37,63 @@ int main(int argc,char **argv){
     else if(!strcmp(mode,"spanning-future")){uint32_t r=allocate(0x20000000,0x40000000,0x2000);uint32_t p=gmalloc(4096);ok=r==0x20000000&&p>=0x60000000;printf("large fixed=%#x host=%#x\n",r,p);}
     else if(!strcmp(mode,"spanning-occupied")){uint32_t p=gmalloc(4096);MEM[p]=0x5a;ok=allocate(0x20000000,0x40000000,0x2000)==0&&MEM[p]==0x5a;}
     else if(!strcmp(mode,"adjacent")){assert(allocate(0x41400000,4<<20,0x2000)==0x41400000);assert(allocate(0x41000000,4<<20,0x2000)==0x41000000);uint32_t p=gmalloc(24<<20);ok=p>=0x41800000;}
+#ifndef FNV_KERNEL_SOURCE_REFERENCE
+    else if (!strcmp(mode, "heap-overflow")) {
+        uint32_t p = gmalloc(9 << 20);
+        gfree(p);
+        uint32_t before = brk_;
+        assert(!call(HeapAlloc_, 3, 0, 0, UINT32_MAX, 0));
+        assert(!call(HeapAlloc_, 3, 0, 0, UINT32_MAX - 0xFFF, 0));
+        assert(!gheap_try_pages(UINT32_MAX) && !gheap_try_pages(0));
+        ok = brk_ == before && gmalloc(9 << 20) == p;
+    } else if (!strcmp(mode, "realloc-failure")) {
+        uint32_t p = gmalloc(40);
+        MEM[p] = 0x5a;
+        assert(!call(HeapReAlloc_, 4, 0, 8, p, UINT32_MAX));
+        ok = MEM[p] == 0x5a && gsize(p) == 40;
+        gfree(p);
+    } else if (!strcmp(mode, "zero-grow")) {
+        uint32_t p = gmalloc(33);
+        MEM[p] = 0x5a;
+        assert(call(HeapReAlloc_, 4, 0, 8, p, 47) == p);
+        for (unsigned j = 33; j < 47; j++) assert(MEM[p+j] == 0);
+        ok = MEM[p] == 0x5a && gsize(p) == 47;
+        gfree(p);
+    } else if (!strcmp(mode, "huge-reuse")) {
+        uint32_t p = gmalloc(9 << 20);
+        uint32_t before = brk_;
+        assert(grealloc(p, (9 << 20) + 32) == p);
+        assert(st_live == (9 << 20) + 32 && brk_ == before);
+        gfree(p);
+        ok = !st_live;
+    } else if (!strcmp(mode, "no-space")) {
+        assert(allocate(0, 1, 0x3000) == HEAP_LO);
+        uint32_t before = brk_;
+        int count = nres;
+        assert(!allocate(0, HEAP_HI - HEAP_LO, 0x3000) && last_error == 8);
+        assert(brk_ == before && count == nres);
+        ok = allocate(0, 1, 0x3000) == HEAP_LO + 65536;
+    } else if (!strcmp(mode, "reserved-exhaustion")) {
+        assert(allocate(HEAP_LO + 65536, HEAP_HI - HEAP_LO - 65536, 0x2000));
+        assert(!allocate(0, 65537, 0x3000) && last_error == 8);
+        assert(!call(HeapAlloc_, 3, 0, 0, 65536, 0));
+        ok = allocate(0, 65536, 0x3000) == HEAP_LO;
+    } else if (!strcmp(mode, "decommit")) {
+        uint32_t p = allocate(0, 8192, 0x3000);
+        MEM[p] = MEM[p + 4096] = 1;
+        assert(!call(VirtualFree_, 3, p+4096, 4097, 0x4000, 0));
+        assert(!call(VirtualFree_, 3, host_image_base, 1, 0x4000, 0));
+        assert(MEM[p + 4096] == 1);
+        assert(call(VirtualFree_, 3, p+1, 1, 0x4000, 0));
+        assert(!MEM[p] && MEM[p+4096] == 1);
+        assert(call(VirtualFree_, 3, p, 0, 0x4000, 0));
+        ok = !MEM[p + 4096];
+    } else if (!strcmp(mode, "module-path")) {
+        MEM[0x2000] = 0x5a;
+        assert(!call(GetModuleFileNameA_, 3, 0, 0x2000, 0, 0) && MEM[0x2000] == 0x5a);
+        assert(call(GetModuleFileNameA_, 3, 0, 0x2000, 3, 0) == 3 && !MEM[0x2002]);
+        ok = last_error == 122;
+    }
+#endif
     printf("%s: %s\n",ok?"PASS":"FAIL",mode);return ok?0:1;
 }
