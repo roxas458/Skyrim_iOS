@@ -17,6 +17,7 @@ from native_codecs import validate as validate_codecs
 import hybrid_input
 import skse_hooks
 import build_skse_plugin_pack
+import verify_ipa
 from app_identity import app_identity, validate_build_number
 from ios_object_cache import ObjectCache, digest
 
@@ -88,12 +89,48 @@ def check_game_inputs(args):
     return errors, codec
 
 
+def bundle_notices(app, codec, catalyst):
+    resources = app / 'Contents/Resources' if catalyst else app
+    notices = resources / 'Licenses'
+    notices.mkdir(parents=True, exist_ok=True)
+    if codec:
+        shutil.copytree(codec / 'licenses', notices, dirs_exist_ok=True)
+    shutil.copyfile(ROOT / 'upstream/LICENSE', notices / 'host-MIT.txt')
+
+
+def publish_catalyst(staged, output):
+    # Sign and verify in the build directory before touching an installed copy.
+    run(['codesign', '--force', '--sign', '-', '--deep', str(staged)])
+    run(['codesign', '--verify', '--strict', '--deep', str(staged)])
+    previous = staged.parent / 'previous.app'
+    if output.exists():
+        os.replace(output, previous)
+    try:
+        os.replace(staged, output)
+    except OSError:
+        if previous.exists():
+            os.replace(previous, output)
+        raise
+
+
+def publish_ipa(staged, output, target, receipt):
+    """Leave a previous working package in place if its replacement fails validation."""
+    result = verify_ipa.verify(staged, target)
+    if receipt and receipt.resolve() == output.resolve():
+        raise ValueError('Receipt cannot overwrite the IPA')
+    os.replace(staged, output)
+    if receipt:
+        result['ipa'] = str(output.resolve())
+        verify_ipa.write_receipt(receipt, result)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('target', choices=['probe','game','host-check'])
     p.add_argument('--check-only',action='store_true',help='validate game inputs without compiling or requiring Xcode')
     p.add_argument('--generated', type=Path, help='emit.py output (defaults to SKYRIM_GENERATED or the executable-specific Mac cache)')
     p.add_argument('--exe', type=Path, help='exact executable used to generate these units')
+    p.add_argument('--receipt', type=Path, help='write the iPhoneOS IPA inspection result as JSON')
     p.add_argument('--out', type=Path, default=Path('build'))
     p.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 6))
     p.add_argument('--cache',type=Path,help='private verified object cache; compiler, SDK, flags, headers and content keyed')
@@ -132,6 +169,8 @@ def main():
     matched_skse=set()
     probe = args.target == 'probe'
     host_check = args.target == 'host-check'
+    if args.receipt and (args.catalyst or host_check):
+        p.error('--receipt requires an iPhoneOS IPA target')
     if args.check_only and args.target != 'game':
         p.error('--check-only requires the game target')
     if args.target == 'game':
@@ -312,7 +351,7 @@ def main():
                 partial=tmp/'assetcatalog_generated_info.plist'
                 run(['xcrun','actool','--compile',str(app),'--platform','iphoneos','--minimum-deployment-target','18.0','--target-device','iphone','--target-device','ipad','--app-icon','AppIcon','--output-partial-info-plist',str(partial),str(xcassets)])
                 icon_info=plistlib.loads(partial.read_bytes())
-        if codec:shutil.copytree(codec/'licenses',app/'Licenses')
+        bundle_notices(app, codec, args.catalyst)
         info=dict(CFBundleDevelopmentRegion='en',CFBundleExecutable=name,CFBundleName=name,CFBundleDisplayName=name,
                   CFBundleIdentifier=identity['bundle_id'],CFBundlePackageType='APPL',CFBundleVersion=build_number,
                   CFBundleShortVersionString=identity['bundle_version'],FNVDevelopmentVersion=identity['version'],CFBundleInfoDictionaryVersion='6.0',MinimumOSVersion='18.0',
@@ -346,15 +385,16 @@ def main():
         plist.write_bytes(plistlib.dumps(info))
         if args.catalyst:
             out_app=args.out/(name+'.app')
-            shutil.rmtree(out_app,ignore_errors=True)
-            shutil.copytree(app,out_app,symlinks=True)
-            subprocess.run(['codesign','--force','--sign','-','--deep',str(out_app)],check=False)
+            publish_catalyst(app, out_app)
             print(out_app.resolve())
             return
         ipa=args.out/(name+'.ipa')
         with zipfile.ZipFile(tmp/ipa.name,'w',zipfile.ZIP_DEFLATED) as z:
             for f in app.rglob('*'):
                 if f.is_file():z.write(f,f.relative_to(tmp))
-        os.replace(tmp/ipa.name,ipa)
+        try:
+            publish_ipa(tmp / ipa.name, ipa, args.target, args.receipt)
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
+            p.exit(1, f'IPA verification or publication failed: {error}\n')
         print(ipa.resolve())
 if __name__=='__main__': main()

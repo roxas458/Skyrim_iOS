@@ -18,13 +18,12 @@ CACHE="${SKYRIM_OBJCACHE_IOS:-$ROOT/build/objcache-ios}"
 echo "root:   $ROOT"
 echo "start:  $(date '+%H:%M:%S')"
 python3 tools/build_ios.py game "$@" \
-    --exe "$EXE" \
+    --exe "$EXE" --receipt build/game-validation.json \
     --codec-prefix "$DEPS/codecs-ios/prefix" --ffmpeg-prefix "$DEPS/ffmpeg-ios" \
     --cache "$CACHE" --jobs "${JOBS:-3}"
 rc=$?
 echo "exit=$rc  finished $(date '+%H:%M:%S')"
 if [ "$rc" -eq 0 ] && [ "$#" -eq 0 ]; then
-    python3 tools/verify_ipa.py build/Skyrim_iOS.ipa --target game --receipt build/game-validation.json || exit 1
     ls -lh "$ROOT/build/Skyrim_iOS.ipa"
 fi
 exit "$rc"
