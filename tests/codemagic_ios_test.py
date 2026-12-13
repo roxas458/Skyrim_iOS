@@ -20,14 +20,48 @@ SHA = 'a' * 64
 REV = 'b' * 40
 
 
-def context(url=URL, **env):
-    data = dict(url=url, sha256=SHA, executable_sha256=SHA)
+def context(url=URL, extra=None, **env):
+    data = dict(url=url, sha256=SHA, executable_sha256=SHA, **(extra or {}))
     return dict({cm.SECRET: base64.b64encode(json.dumps(data).encode()).decode(),
                  'CM_TRIGGER_SOURCE': 'api', 'CM_PULL_REQUEST': 'false',
                  'PROJECT_BUILD_NUMBER': '2'}, **env)
 
 
 class CodemagicTests(unittest.TestCase):
+    def test_require_encryption_and_pinned_commit_for_raw_file(self):
+        url = f'https://raw.githubusercontent.com/user/repo/{REV}/input.bin?token=test'
+        extra = dict(key=base64.b64encode(b'k' * 32).decode(), sealed_sha256=SHA)
+        source = cm.build_context(context(url, extra))[1]
+        self.assertEqual(source, cm.Sealed(url, b'k' * 32, SHA))
+        self.assertNotIn('token', str(source))
+        for bad, fields in [(url, {}), (url, dict(extra, key='YQ==')), (URL, extra),
+                            (url, dict(extra, sealed_sha256='wrong')),
+                            (url.replace(REV, 'main'), extra), (url.split('?')[0], extra)]:
+            with self.assertRaises(ValueError):
+                cm.build_context(context(bad, fields))
+
+    def test_sealed_input_checks_both_digests_and_uses_stdin(self):
+        src = cm.Sealed('private-url', b'k' * 32, SHA)
+        with tempfile.TemporaryDirectory() as d, patch.object(cm, 'download') as get, \
+                patch.object(cm.subprocess, 'run') as swift:
+            archive = Path(d) / 'archive.zip'
+            swift.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, 'decrypt'):
+                cm.retrieve(src, archive, SHA)
+            self.assertEqual(swift.call_args.kwargs['input'], src.key)
+            self.assertNotIn(src.key.decode(), str(swift.call_args.args[0]))
+            self.assertEqual(get.call_args.args[2], src.sha256)
+            swift.return_value.returncode = 0
+            archive.write_bytes(b'zip')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                cm.retrieve(src, archive, SHA)
+            cm.retrieve(src, archive, cm.digest(archive))
+            get.side_effect = ValueError('cipher digest')
+            swift.reset_mock()
+            with self.assertRaisesRegex(ValueError, 'cipher digest'):
+                cm.retrieve(src, archive, SHA)
+            swift.assert_not_called()
+
     def test_only_manual_trusted_inputs(self):
         env = context()
         self.assertEqual(cm.build_context(env), ('2', URL, SHA, SHA))

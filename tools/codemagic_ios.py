@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 from urllib.parse import urlsplit
 import zipfile
 
@@ -22,6 +23,15 @@ SECRET = 'SKYRIM_INPUT_B64'
 ASSET_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 
 
+class Sealed(NamedTuple):
+    url: str
+    key: bytes
+    sha256: str
+
+    def __repr__(self):
+        return 'Sealed(<private>)'
+
+
 def build_context(env):
     if (env.get('CM_TRIGGER_SOURCE') != 'api' or env.get('CM_PULL_REQUEST', '').lower()
             not in ('false', '') or env.get('CM_PULL_REQUEST_NUMBER') or env.get('CM_TAG')):
@@ -32,10 +42,19 @@ def build_context(env):
         record = json.loads(base64.b64decode(encoded, validate=True))
         url, archive_sha, exe_sha = (record[k] for k in ('url', 'sha256', 'executable_sha256'))
         address = urlsplit(url)
-        valid = (address.scheme == 'https' and address.netloc in ASSET_HOSTS and
+        valid = (address.scheme == 'https' and
                  address.query and not address.fragment and url.isascii() and
                  not re.search(r'[\x00-\x20\x7f"\\]', url) and
                  all(re.fullmatch('[a-f0-9]{64}', sha) for sha in (archive_sha, exe_sha)))
+        if address.netloc == 'raw.githubusercontent.com':
+            key = base64.b64decode(record['key'], validate=True)
+            sealed_sha = record['sealed_sha256']
+            valid = (valid and len(key) == 32 and re.fullmatch('[a-f0-9]{64}', sealed_sha)
+                     and re.fullmatch(r'/[\w.-]+/[\w.-]+/[0-9a-f]{40}/input\.bin', address.path))
+            url = Sealed(url, key, sealed_sha)
+        else:
+            valid = (valid and address.netloc in ASSET_HOSTS and 'key' not in record
+                     and 'sealed_sha256' not in record)
     except (ValueError, KeyError, TypeError, AttributeError):
         valid = False
     if not valid:
@@ -43,7 +62,7 @@ def build_context(env):
     return number, url, archive_sha, exe_sha
 
 
-def retrieve(url, archive, expected):
+def download(url, archive, expected):
     # A signed URL grants temporary access. Keep it out of process arguments,
     # environment snapshots, logs, receipts, and any subsequent subprocess.
     result = subprocess.run(
@@ -54,6 +73,22 @@ def retrieve(url, archive, expected):
         raise ValueError('Private download failed. Check expiry of the signed asset URL.')
     if digest(archive) != expected:
         raise ValueError('Private archive SHA-256 mismatch')
+
+
+def retrieve(source, archive, expected):
+    if not isinstance(source, Sealed):
+        return download(source, archive, expected)
+    with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
+        sealed = Path(tmp) / 'input.bin'
+        download(source.url, sealed, source.sha256)
+        # CryptoKit authenticates the AES-GCM tag before writing any plaintext.
+        result = subprocess.run(
+            ['xcrun', 'swift', TOOLS / 'unseal.swift', sealed, archive],
+            input=source.key, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode or not archive.is_file():
+            raise ValueError('Could not authenticate or decrypt the private input')
+        if digest(archive) != expected:
+            raise ValueError('Decrypted archive SHA-256 mismatch')
 
 
 def check_translation(folder):
@@ -113,6 +148,22 @@ def run(*args, private=False):
                 if match:
                     print('Compiler error in', match[1].decode(), 'line', match[2].decode())
                     break
+                if b'Undefined symbols for architecture' in raw:
+                    print('Linker error: undefined symbols')
+                    break
+                if b'duplicate symbol' in raw:
+                    print('Linker error: duplicate symbol')
+                    break
+                for marker, category in ((b'library not found', 'Missing library'),
+                                         (b'library ', 'Library lookup failed'),
+                                         (b'IPA verification or publication failed', 'Package validation failed'),
+                                         (b'actool: error', 'App icon compilation failed')):
+                    if marker in raw and not raw.startswith(b' '):
+                        print(category)
+                        break
+                else:
+                    continue
+                break
             raise ValueError(f'Private step failed with exit status {rc}')
 
 
