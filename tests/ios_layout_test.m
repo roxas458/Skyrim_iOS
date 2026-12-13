@@ -2512,9 +2512,12 @@ static void TestSettingsScreen(void) {
         CHECK(CellTitled(t, title) != nil, "no row '%s'", title.UTF8String);
     CHECK([Text(CellTitled(t, @"Anisotropic filtering"), @"valueLabel") isEqualToString:@"8×"], "anisotropy label");
     CHECK([Text(CellTitled(t, @"Draw distance"), @"valueLabel") isEqualToString:@"High"], "draw distance label");
-    // Render scale stays on the launcher screen, and no longer presents itself as the big lever.
-    CHECK([Text(CellTitled(t, @"Render scale"), @"noteLabel") containsString:@"buys little speed"], "render scale note: %s",
-          Text(CellTitled(t, @"Render scale"), @"noteLabel").UTF8String);
+    // At 65% the row should report both resolutions and explain when the choice takes effect.
+    NSString *scaleNote = Text(CellTitled(t, @"Render scale"), @"noteLabel");
+    CHECK([scaleNote hasPrefix:@"1534 × 1066, scaled to 2360 × 1640. "] &&
+          [scaleNote containsString:@"Applies when you tap Play"] &&
+          [scaleNote containsString:@"reduce pixel workload"] &&
+          [scaleNote containsString:@"soften fine details"], "render scale note: %s", scaleNote.UTF8String);
     CheckNoCrashTalk("High", AllStrings(t));
 
     // A finger on Low while High is in effect: a clean switch, so it is applied at once, with nothing asked.
