@@ -15,21 +15,10 @@ EXE="${SKYRIM_EXE:-$HOME/Applications/Skyrim.app/Contents/Resources/GameData/TES
 DEPS="${SKYRIM_DEPS:-$ROOT/deps}"
 CACHE="${SKYRIM_OBJCACHE_IOS:-$ROOT/build/objcache-ios}"
 
-GEN="${SKYRIM_GENERATED:-}"
-if [ -z "$GEN" ]; then
-    if [ ! -f "$EXE" ]; then
-        echo "Missing TESV.exe. Set SKYRIM_EXE to the exact translation input." >&2
-        exit 1
-    fi
-    # Match the cache layout used by quick-install.sh for this executable.
-    key=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:12])' "$EXE") || exit 1
-    GEN="$HOME/Library/Caches/skyrim-macos/translate-$key/generated"
-fi
-
 echo "root:   $ROOT"
 echo "start:  $(date '+%H:%M:%S')"
 python3 tools/build_ios.py game "$@" \
-    --generated "$GEN" --exe "$EXE" \
+    --exe "$EXE" \
     --codec-prefix "$DEPS/codecs-ios/prefix" --ffmpeg-prefix "$DEPS/ffmpeg-ios" \
     --cache "$CACHE" --jobs "${JOBS:-3}"
 rc=$?

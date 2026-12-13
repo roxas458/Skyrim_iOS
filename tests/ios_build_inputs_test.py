@@ -38,4 +38,9 @@ with tempfile.TemporaryDirectory() as work:
         generated.parent.rename(dest)
         args.generated = dest/"generated"
         assert build_ios.check_game_inputs(args) == ([], folder)
+        with patch.dict(os.environ, {'HOME': work, 'SKYRIM_GENERATED': ''}):
+            assert build_ios.generated_directory(exe, None) == folder/'Library/Caches/skyrim-macos'/dest.name/'generated'
+            os.environ['SKYRIM_GENERATED'] = str(args.generated)
+            assert build_ios.generated_directory(exe, None) == args.generated
+            assert build_ios.generated_directory(exe, folder) == folder
     print("PASS: aggregated input errors and digest-specific cache selection")
