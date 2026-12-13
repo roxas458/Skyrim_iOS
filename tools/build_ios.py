@@ -182,6 +182,8 @@ def main():
     else:
         sources += [I/f for f in (
             'FNVLauncherViewController.m',
+            'FNVSaveManagerViewController.m',
+            'FNVSaveStore.c',
             'FNVShaderPrewarm.m',
             'mods/FNVModArchive.m',
             'mods/FNVFomodParser.m',
