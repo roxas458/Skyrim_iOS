@@ -1142,6 +1142,46 @@ static void TestNoGestures(void) {
     CHECK((Find("sprint")->modes & FNVModePlay)==FNVModePlay, "sprint unavailable during exploration");
     CHECK(Find("interact")->mask==0x1000 && Find("interact")->modes==FNVModeDrawn, "separate interaction mapping");
     CHECK(Find("favorites")->mask==0x0001, "favorites mapping");
+    [v setNeedsLayout]; [v layoutIfNeeded];
+    FNVPlacement sprint = FNVLayoutResolve(Find("sprint"), FNVLayoutSetPlay, StickSpace(b, in, 1.0, 62));
+    FakeTouch *toggle = Down(v, sprint.center.x, sprint.center.y);
+    CHECK(g_padMask == 0x0100 && g_padDown, "sprint did not latch");
+    [v touchesCancelled:[NSSet setWithObject:toggle] withEvent:nil];
+    CHECK(g_padMask == 0x0100 && !g_padDown, "cancelled sprint stayed latched");
+    toggle = Down(v, sprint.center.x, sprint.center.y);
+    Up(v, toggle);
+    CHECK(g_padMask == 0x0100 && g_padDown, "normal sprint lift lost latch");
+    [v resetTouches];
+    CHECK(!g_padDown, "reset did not clear sprint latch");
+
+    __block float lookX = 0, lookY = 0;
+    v.lookChanged = ^(float x, float y) { lookX = x; lookY = y; };
+    for (int swipe = 0; swipe < 2; ++swipe) {
+        v.swipeCamera = swipe;
+        CGFloat x = pp.center.x + 15, y = pp.center.y;
+        FakeTouch *held = Down(v, x, y);
+        Move(v, held, x+2, y);
+        CHECK(!lookX && !lookY, "off-centre action jitter turned camera");
+        Move(v, held, x+30, y);
+        CHECK(lookX > 0 && !lookY, "deliberate action drag did not turn");
+        FakeTouch *freeLook = Down(v, 800, 250);
+        CHECK(!lookX && !lookY, "free look inherited a drag");
+        Move(v, held, x-40, y);
+        Up(v, freeLook);
+        Move(v, held, x-41, y);
+        CHECK(!lookX && !lookY, "handoff replayed travel from the other contact");
+        Move(v, held, x-55, y);
+        CHECK(lookX < 0 && !lookY, "action could not regain camera");
+        Up(v, held);
+        CHECK(!lookX && !lookY, "released drag failed to centre");
+    }
+    [v setValue:@(FNVModeMenu) forKey:@"_gameMode"];
+    [v setNeedsLayout]; [v layoutIfNeeded];
+    FNVPlacement accept = FNVLayoutResolve(Find("primary"), FNVLayoutSetMenu, StickSpace(b, in, 1.0, 62));
+    FakeTouch *menu = Down(v, accept.center.x, accept.center.y);
+    Move(v, menu, accept.center.x + 30, accept.center.y);
+    CHECK(g_padMask == 0x1000 && g_padDown && !lookX && !lookY, "menu Accept steered the camera");
+    Up(v, menu);
     [st resetAll];
 }
 

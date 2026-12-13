@@ -151,14 +151,23 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 
     _stickThumb.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.19];
 
-    // One tick per displayed frame: resends the camera deflection while a finger is held
-    // (a still finger produces no touch events) and raises the keyboard when a text field opens.
-    _tick = [CADisplayLink displayLinkWithTarget:self selector:@selector(onTick)];
-    [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willResign:)
         name:UIApplicationWillResignActiveNotification object:nil];
     return self;
+}
+
+// CADisplayLink retains its target. Stop it when this overlay leaves the
+// window so that an old view cannot keep publishing input over its successor.
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && !_tick) {
+        _tick = [CADisplayLink displayLinkWithTarget:self selector:@selector(onTick)];
+        [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    } else if (!self.window && _tick) {
+        [_tick invalidate];
+        _tick = nil;
+        [self resetTouches];
+    }
 }
 
 // Where the game's picture actually sits inside the view. The Metal layer is set to
@@ -320,10 +329,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 - (void)setControl:(NSInteger)i down:(BOOL)down preserveTap:(BOOL)preserveTap {
     const FNVControl *c = &kFNVControls[i];
     if (c->toggle) {
-        // A latching button acts on the press and ignores the release, so the finger is free
-        // again straight away. Releasing it is the next tap's job.
-        if (!down) return;
+        // A normal lift leaves the latch alone. UIKit can also cancel just
+        // this finger while the app stays active. Never leave it on then.
         uint32_t bit = 1u << i;
+        if (!down && (preserveTap || !(_latched & bit))) return;
         BOOL on = !(_latched & bit);
         _latched = on ? (_latched | bit) : (_latched & ~bit);
         fnv_pad_button(c->mask, on);
@@ -337,8 +346,6 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     case FNVControlTriggerLeft:  fnv_pad_trigger(0, down); break;
     case FNVControlTriggerRight: fnv_pad_trigger(1, down); break;
     case FNVControlPrimary:
-        // One button for both, chosen by whether the weapon is out. The overlay owns that
-        // state because the player toggles it here, with Weapon, so no game memory is read.
         // Release the same binding that was pressed, even if the game
         // changes weapon/menu state while the finger is held.
         if (down) _primaryUsesTrigger = _weaponDrawn && !_gameMode;
@@ -424,6 +431,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
                 _stickRing.center = p; _stickThumb.center = p;
             }
         } else if (!_lookTouch) {                          // open area: camera
+            if (_dragTouch) {
+                CGPoint last = [_dragTouch locationInView:self];
+                [_pressOrigins setObject:[NSValue valueWithCGPoint:last] forKey:_dragTouch];
+            }
             _lookTouch = touch; _dragTouch = nil; _lookOrigin = p; _lookDeflect = CGVectorMake(0, 0);
             FNVSwipeBegin(&_swipe,p.x,p.y,CACurrentMediaTime());
             [self publishLook];
@@ -440,14 +451,20 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             // strike and turn at the same time instead of choosing between them.
             FNVControlView *hv = _controls[(NSUInteger)held.integerValue];
             if (kFNVControls[held.integerValue].kind == FNVControlDPad) [self dpadTo:p in:hv];
-            else if (kFNVControls[held.integerValue].camera_drag && !_lookTouch &&
-                     (!_dragTouch || _dragTouch == touch)) {
+            else if (!_gameMode && kFNVControls[held.integerValue].camera_drag) {
+                // A free-look finger takes priority. Rebase other contacts as
+                // they move so a handoff cannot replay their previous travel.
+                if (_lookTouch || (_dragTouch && _dragTouch != touch)) {
+                    [_pressOrigins setObject:[NSValue valueWithCGPoint:p] forKey:touch];
+                    continue;
+                }
+                CGPoint origin = [[_pressOrigins objectForKey:touch] CGPointValue];
                 if (_dragTouch != touch) {
+                    if (hypot(p.x - origin.x, p.y - origin.y) <= kLookDeadZone) continue;
                     _dragTouch = touch;
-                    CGPoint origin = [[_pressOrigins objectForKey:touch] CGPointValue];
                     FNVSwipeBegin(&_swipe,origin.x,origin.y,CACurrentMediaTime()-1.0/60.0);
                 }
-                [self updateLookFrom:hv.center to:p];
+                [self updateLookFrom:origin to:p];
             }
             continue;
         }
@@ -534,6 +551,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
     [self releaseTouches:[NSSet setWithArray:_pressed.keyEnumerator.allObjects] preserveTap:NO];
     _dpadMask=0;
+    _menuRequestedAt = 0;
     [_pressed removeAllObjects];
     [_pressOrigins removeAllObjects];
     _swipe = (FNVSwipe){0};
