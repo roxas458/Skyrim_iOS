@@ -82,7 +82,7 @@ static UIColor *WizardGoldColor(void) { return [UIColor colorWithRed:0.831 green
         [step.groups enumerateObjectsUsingBlock:^(FNVFomodGroup *g, NSUInteger gIdx, BOOL *stop) {
             (void)stop;
             NSSet<NSNumber *> *sel = self.selectionsByGroupKey[[FNVFomodWizardViewController keyForStep:step groupIdx:gIdx]];
-            for (NSNumber *pIdx in sel) {
+            for (NSNumber *pIdx in [sel.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
                 if (pIdx.unsignedIntegerValue < g.plugins.count) {
                     FNVFomodPlugin *p = g.plugins[pIdx.unsignedIntegerValue];
                     [p.conditionFlags enumerateKeysAndObjectsUsingBlock:^(NSString *fn, NSString *fv, BOOL *s2) {
@@ -105,7 +105,7 @@ static UIColor *WizardGoldColor(void) { return [UIColor colorWithRed:0.831 green
         [step.groups enumerateObjectsUsingBlock:^(FNVFomodGroup *g, NSUInteger gIdx, BOOL *stop) {
             (void)stop;
             NSSet<NSNumber *> *sel = self.selectionsByGroupKey[[FNVFomodWizardViewController keyForStep:step groupIdx:gIdx]];
-            for (NSNumber *pIdx in sel) {
+            for (NSNumber *pIdx in [sel.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
                 if (pIdx.unsignedIntegerValue < g.plugins.count) {
                     FNVFomodPlugin *p = g.plugins[pIdx.unsignedIntegerValue];
                     [p.conditionFlags enumerateKeysAndObjectsUsingBlock:^(NSString *fn, NSString *fv, BOOL *s2) {
@@ -379,7 +379,7 @@ static UIColor *WizardGoldColor(void) { return [UIColor colorWithRed:0.831 green
         [visStep.groups enumerateObjectsUsingBlock:^(FNVFomodGroup *g, NSUInteger gIdx, BOOL *stop) {
             (void)stop;
             NSSet<NSNumber *> *sel = self.selectionsByGroupKey[[FNVFomodWizardViewController keyForStep:visStep groupIdx:gIdx]];
-            for (NSNumber *pIdx in sel) {
+            for (NSNumber *pIdx in [sel.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
                 if (pIdx.unsignedIntegerValue < g.plugins.count) {
                     [selected addObject:g.plugins[pIdx.unsignedIntegerValue]];
                 }
@@ -388,6 +388,14 @@ static UIColor *WizardGoldColor(void) { return [UIColor colorWithRed:0.831 green
     }
     NSDictionary<NSString *, NSString *> *pathMap =
         [self.config resolveArchivePathMapForSelectedPlugins:selected entries:self.entries];
+    if (!pathMap.count) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"No Installable Files"
+                                                                       message:@"Check the selected options and the file paths in ModuleConfig.xml."
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
     NSString *modName = self.config.moduleName;
     [self dismissViewControllerAnimated:YES completion:^{
         if (self.completion) self.completion(pathMap, modName);

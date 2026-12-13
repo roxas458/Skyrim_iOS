@@ -323,12 +323,12 @@ static NSString *CleanDataRelativeDestination(NSString *rawDest) {
     while ([s hasPrefix:@"/"]) s = [s substringFromIndex:1];
     while ([s hasPrefix:@"./"]) s = [s substringFromIndex:2];
     while ([s hasSuffix:@"/"]) s = [s substringToIndex:s.length - 1];
-    if (!s.length) return @"";
+    if (!s.length || [s isEqualToString:@"."]) return @"";
     if ([s caseInsensitiveCompare:@"Data"] == NSOrderedSame) return @"";
     if (s.length > 5 && [[s substringToIndex:5] caseInsensitiveCompare:@"Data/"] == NSOrderedSame) {
         s = [s substringFromIndex:5];
     }
-    return [FNVModArchive normalizedSafeRelativePath:s] ?: @"";
+    return [FNVModArchive normalizedSafeRelativePath:s];
 }
 
 static NSString *NormalizeArchiveLookupPath(NSString *raw) {
@@ -375,7 +375,7 @@ static NSString *NormalizeArchiveLookupPath(NSString *raw) {
         }
     }
 
-    [allSpecs sortUsingComparator:^NSComparisonResult(FNVFomodFileSpec *a, FNVFomodFileSpec *b) {
+    [allSpecs sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(FNVFomodFileSpec *a, FNVFomodFileSpec *b) {
         if (a.priority < b.priority) return NSOrderedAscending;
         if (a.priority > b.priority) return NSOrderedDescending;
         return NSOrderedSame;
@@ -389,10 +389,24 @@ static NSString *NormalizeArchiveLookupPath(NSString *raw) {
         }
     }
 
+    // Resolve conflicts before extraction. Archive order is independent of
+    // FOMOD priority. Equal priorities follow the declared selection order.
     NSMutableDictionary<NSString *, NSString *> *outMap = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *winner = [NSMutableDictionary dictionary];
+    void (^assign)(NSString *, NSString *) = ^(NSString *source, NSString *target) {
+        NSString *previousTarget = outMap[source];
+        if (previousTarget) [winner removeObjectForKey:previousTarget.lowercaseString];
+        NSString *displaced = winner[target.lowercaseString];
+        if (displaced) [outMap removeObjectForKey:displaced];
+        outMap[source] = target;
+        winner[target.lowercaseString] = source;
+    };
     for (FNVFomodFileSpec *spec in allSpecs) {
         NSString *srcNorm = NormalizeArchiveLookupPath(spec.source);
         NSString *destClean = CleanDataRelativeDestination(spec.destination);
+        // Never reinterpret a malformed source or destination as the root.
+        if (!destClean || (!srcNorm.length && (!spec.isFolder ||
+            ![@[@"", @".", @"./", @".\\", @"/", @"\\"] containsObject:spec.source]))) return @{};
 
         NSMutableArray<NSString *> *srcCandidates = [NSMutableArray array];
         if (self.fomodRootPrefix.length) {
@@ -411,7 +425,7 @@ static NSString *NormalizeArchiveLookupPath(NSString *raw) {
             if (matchedOriginal) {
                 NSString *target = destClean.length ? destClean : srcNorm.lastPathComponent;
                 if (target.length) {
-                    outMap[matchedOriginal.lowercaseString] = target;
+                    assign(matchedOriginal.lowercaseString, target);
                 }
                 continue;
             }
@@ -432,17 +446,23 @@ static NSString *NormalizeArchiveLookupPath(NSString *raw) {
             if (prefixLower != nil) break;
         }
         if (prefixLower == nil) continue;
-        (void)prefixMatched;
-
+        NSUInteger n = [prefixMatched componentsSeparatedByString:@"/"].count;
         for (NSString *ek in lowerToOriginal) {
             if (prefixLower.length && ![ek hasPrefix:prefixLower]) continue;
             NSString *orig = lowerToOriginal[ek];
-            NSString *rel = prefixLower.length ? [orig substringFromIndex:prefixLower.length] : orig;
-            if (!prefixLower.length && [rel.lowercaseString hasPrefix:@"fomod/"]) continue;
+            // Unicode lowercase conversion can change the number of characters.
+            // Slice the original by components, never by the folded byte count.
+            NSString *rel = orig;
+            if (prefixLower.length) {
+                NSArray<NSString *> *parts = [orig componentsSeparatedByString:@"/"];
+                if (parts.count <= n) continue;
+                rel = [[parts subarrayWithRange:NSMakeRange(n, parts.count - n)] componentsJoinedByString:@"/"];
+            }
+            if ([rel.lowercaseString hasPrefix:@"fomod/"]) continue;
             NSString *relClean = CleanDataRelativeDestination(rel);
             if (!relClean.length) continue;
             NSString *target = destClean.length ? [destClean stringByAppendingPathComponent:relClean] : relClean;
-            outMap[ek] = target;
+            assign(ek, target);
         }
     }
 

@@ -20,6 +20,7 @@ extern const char *archive_entry_pathname(struct archive_entry *);
 extern const char *archive_entry_pathname_utf8(struct archive_entry *);
 extern mode_t archive_entry_filetype(struct archive_entry *);
 extern int64_t archive_entry_size(struct archive_entry *);
+extern int archive_entry_size_is_set(struct archive_entry *);
 
 enum {
     FNV_ARCHIVE_EOF = 1,
@@ -39,7 +40,7 @@ static NSError *ArchiveError(NSInteger code, NSString *msg) {
 @implementation FNVModArchive
 
 + (nullable NSString *)normalizedSafeRelativePath:(NSString *)rawPath {
-    if (!rawPath.length) return nil;
+    if (!rawPath.length || [rawPath rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return nil;
     NSString *s = [rawPath stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
     while ([s hasPrefix:@"/"]) s = [s substringFromIndex:1];
     while ([s hasPrefix:@"./"]) s = [s substringFromIndex:2];
@@ -155,12 +156,14 @@ static NSString *ArchiveEntryRawPath(struct archive_entry *entry) {
                 if (error) *error = ArchiveError(6, @"Archive entry exceeds maximum size limit.");
                 return nil;
             }
-            result = [NSMutableData dataWithCapacity:(sz > 0 ? (NSUInteger)sz : 4096)];
+            BOOL knownSize = archive_entry_size_is_set(entry) && sz >= 0;
+            result = [NSMutableData dataWithCapacity:(sz > 0 ? MIN((NSUInteger)sz, (NSUInteger)65536) : 4096)];
             const void *buff = NULL;
             size_t bsize = 0;
             int64_t off = 0;
-            while ((r = archive_read_data_block(a, &buff, &bsize, &off)) == FNV_ARCHIVE_OK || r == FNV_ARCHIVE_WARN) {
-                if (maxBytes > 0 && result.length + bsize > maxBytes) {
+            while ((r = archive_read_data_block(a, &buff, &bsize, &off)) == FNV_ARCHIVE_OK) {
+                if (off < 0 || (uint64_t)off != result.length || (bsize && !buff)) break;
+                if (maxBytes > 0 && bsize > maxBytes - result.length) {
                     result = nil;
                     if (error) *error = ArchiveError(6, @"Archive entry exceeds maximum size limit.");
                     break;
@@ -169,7 +172,7 @@ static NSString *ArchiveEntryRawPath(struct archive_entry *entry) {
                     [result appendBytes:buff length:bsize];
                 }
             }
-            if (r != FNV_ARCHIVE_EOF && result != nil) {
+            if (result && (r != FNV_ARCHIVE_EOF || (knownSize && result.length != (uint64_t)sz))) {
                 const char *es = archive_error_string(a);
                 result = nil;
                 if (error) *error = ArchiveError(7, es ? [NSString stringWithUTF8String:es] : @"Corrupt archive entry.");
@@ -292,8 +295,13 @@ static NSString *ArchiveEntryRawPath(struct archive_entry *entry) {
         int64_t off = 0;
         int dr = FNV_ARCHIVE_OK;
         uint64_t fileWritten = 0;
-        while ((dr = archive_read_data_block(a, &buff, &bsize, &off)) == FNV_ARCHIVE_OK || dr == FNV_ARCHIVE_WARN) {
-            if (off > (int64_t)fileWritten) {
+        // libarchive reports a CRC mismatch as a data warning. Never mark
+        // such files (or buffered writes that fail at close) as installed.
+        int64_t expected = archive_entry_size(entry);
+        BOOL knownSize = archive_entry_size_is_set(entry) && expected >= 0;
+        while ((dr = archive_read_data_block(a, &buff, &bsize, &off)) == FNV_ARCHIVE_OK) {
+            if (off < 0 || (uint64_t)off < fileWritten || (bsize && !buff)) break;
+            if ((uint64_t)off > fileWritten) {
                 uint64_t gap = (uint64_t)off - fileWritten;
                 if (fseeko(fp, off, SEEK_SET) != 0) {
                     dr = -30;
@@ -310,9 +318,8 @@ static NSString *ArchiveEntryRawPath(struct archive_entry *entry) {
                 doneBytes += bsize;
             }
         }
-        fclose(fp);
-
-        if (dr != FNV_ARCHIVE_EOF) {
+        int closeStatus = fclose(fp);
+        if (dr != FNV_ARCHIVE_EOF || closeStatus != 0 || (knownSize && fileWritten != (uint64_t)expected)) {
             ok = NO;
             const char *es = archive_error_string(a);
             if (error) *error = ArchiveError(12, es ? [NSString stringWithUTF8String:es] : @"Archive extraction failed.");

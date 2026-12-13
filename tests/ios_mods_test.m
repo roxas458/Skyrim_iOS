@@ -92,6 +92,14 @@ static void TestArchiveAndSecurity(NSString *fixtureDir) {
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:[fixtureDir stringByAppendingPathComponent:@"evil.txt"]],
           "Traversal wrote outside dest");
 
+    NSURL *badCRC = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"corrupt_crc.zip"]];
+    err = nil;
+    CHECK(![FNVModArchive readEntryNamed:@"Notes.txt" fromArchiveAtURL:badCRC maxBytes:128 error:&err] && err,
+          "CRC mismatch should fail metadata reads");
+    err = nil;
+    CHECK(![FNVModArchive extractArchiveAtURL:badCRC toDirectory:evilDest pathMapper:nil progress:nil error:&err] && err,
+          "CRC mismatch should fail extraction");
+    err = nil;
     // Smart prefix detection on Wrapper/Data/...
     NSURL *wrapZip = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"mod_wrapped.zip"]];
     NSArray<FNVModArchiveEntry *> *entries = [FNVModArchive listEntriesAtURL:wrapZip error:&err];
@@ -131,6 +139,18 @@ static void TestFomodParserAndResolution(NSString *fixtureDir) {
           [pathMap[@"02 dark/textures/ui.dds"] UTF8String]);
     CHECK([pathMap[@"03 patch/textures/bonus.dds"] isEqualToString:@"textures/bonus.dds"], "conditional pattern failed");
     CHECK(pathMap[@"01 light/textures/ui.dds"] == nil, "unselected option leaked into pathMap");
+    CHECK(pathMap[@"00 core/textures/ui.dds"] == nil, "lower priority core file displaced the chosen option");
+    NSURL *out = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"fomod_out"] isDirectory:YES];
+    CHECK([FNVModArchive extractArchiveAtURL:fomodZip toDirectory:out pathMapper:^NSString *(NSString *path) {
+        return pathMap[path.lowercaseString];
+    } progress:nil error:&err], "FOMOD extraction failed");
+    NSString *ui = [NSString stringWithContentsOfURL:[out URLByAppendingPathComponent:@"textures/ui.dds"]
+                                            encoding:NSUTF8StringEncoding error:&err];
+    CHECK([ui isEqualToString:@"DARK"], "archive order overrode FOMOD priority");
+
+    darkOpt.files.firstObject.source = @"../invalid";
+    CHECK(![cfg resolveArchivePathMapForSelectedPlugins:@[darkOpt] entries:entries].count,
+          "unsafe source was interpreted as the archive root");
 }
 
 static void TestModManagerConflictsLoadOrderAndVFS(NSString *fixtureDir) {

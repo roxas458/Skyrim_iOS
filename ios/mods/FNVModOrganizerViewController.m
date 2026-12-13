@@ -1824,10 +1824,8 @@ completionHandler:(void (^)(NSURL * _Nullable))completionHandler {
         NSString *fomodXMLPath = entries ? [FNVFomodConfig findModuleConfigEntryInEntries:entries outRootPrefix:&fomodRoot] : nil;
         FNVFomodConfig *fomodCfg = nil;
         if (fomodXMLPath.length) {
-            NSData *xml = [FNVModArchive readEntryNamed:fomodXMLPath fromArchiveAtURL:archiveURL maxBytes:(4 * 1024 * 1024) error:NULL];
-            if (xml.length) {
-                fomodCfg = [FNVFomodConfig parseModuleConfigXML:xml rootPrefix:fomodRoot error:NULL];
-            }
+            NSData *xml = [FNVModArchive readEntryNamed:fomodXMLPath fromArchiveAtURL:archiveURL maxBytes:(4 * 1024 * 1024) error:&err];
+            if (xml) fomodCfg = [FNVFomodConfig parseModuleConfigXML:xml rootPrefix:fomodRoot error:&err];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             FNVModOrganizerViewController *s = weakSelf;
@@ -1836,13 +1834,13 @@ completionHandler:(void (^)(NSURL * _Nullable))completionHandler {
                 return;
             }
             [s hideTransferCard];
-            if (!entries) {
+            if (!entries || (fomodXMLPath.length && !fomodCfg)) {
                 if (cleanup) [NSFileManager.defaultManager removeItemAtURL:archiveURL error:NULL];
                 [s presentSimpleAlertWithTitle:@"Invalid Archive"
                                        message:err.localizedDescription ?: @"Could not read mod archive."];
                 return;
             }
-            if (fomodCfg && fomodCfg.steps.count > 0) {
+            if (fomodCfg.steps.count || fomodCfg.requiredInstallFiles.count || fomodCfg.conditionalPatterns.count) {
                 FNVFomodWizardViewController *wiz =
                     [[FNVFomodWizardViewController alloc] initWithConfig:fomodCfg
                                                               archiveURL:archiveURL
