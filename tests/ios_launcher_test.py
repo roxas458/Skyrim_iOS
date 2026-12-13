@@ -104,6 +104,7 @@ def main():
             root / 'ios/steam/FNVSteamAuthStore.m',
             root / 'ios/steam/FNVSteamCloud.m',
             root / 'ios/FNVLauncherViewController.m',
+            root / 'ios/FNVLauncherInfoViewController.m',
             root / 'ios/FNVSaveManagerViewController.m',
             root / 'ios/FNVSaveStore.c',
             root / 'ios/FNVShaderPrewarm.m',

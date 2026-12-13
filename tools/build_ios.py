@@ -183,6 +183,7 @@ def main():
     else:
         sources += [I/f for f in (
             'FNVLauncherViewController.m',
+            'FNVLauncherInfoViewController.m',
             'FNVSaveManagerViewController.m',
             'FNVSaveStore.c',
             'FNVShaderPrewarm.m',
