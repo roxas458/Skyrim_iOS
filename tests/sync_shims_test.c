@@ -42,6 +42,81 @@ int host_run_guest(CPU *c,uint32_t entry){
 static uint64_t ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000ull+t.tv_nsec;}
 static void *signal_later(void *p){usleep(20000);CALL("SetEvent",(uint32_t)(uintptr_t)p);return NULL;}
 static uint32_t event(int manual,int signaled){return CALL("CreateEventA",0,manual,signaled,0);}
+#ifdef SKYRIM_RUNTIME_REGRESSIONS
+int host_wait_threads(char *, size_t);
+static void *wait_for_reused_slot(void *ignored) {
+    (void)ignored;
+    return (void *)(uintptr_t)CALL("WaitForMultipleObjects",1,0x50000,0,1000);
+}
+static void *semaphore_later(void *p) {
+    usleep(10000);
+    CALL("ReleaseSemaphore",(uint32_t)(uintptr_t)p,1,0);
+    return NULL;
+}
+static void test_lifetime(void) {
+    const uint32_t name=0x52000;
+    strcpy((char *)MEM+name,"FrameReady");
+    uint32_t a=CALL("CreateEventA",0,0,0,name);
+    uint32_t b=CALL("CreateEventA",0,1,1,name);
+    check("same-name creation allocates a separate handle and keeps original state",
+          a && b && a!=b && host_last_error==183 && CALL("WaitForSingleObject",b,0)==0x102);
+    uint32_t side=CALL("OpenEventA",0,0,name);
+    check("named opens share event state but not handle lifetime",
+          side && side!=a && side!=b && CALL("CloseHandle",b) &&
+          CALL("SetEvent",side) && CALL("WaitForSingleObject",a,0)==0 &&
+          CALL("WaitForSingleObject",side,0)==0x102);
+    check("name collision across types fails",!CALL("CreateMutexA",0,0,name) && host_last_error==6);
+
+    // Observe the actual wait boundary instead of relying on a scheduling delay.
+    // The slot then changes identity while the waiter still owns its reference.
+    P32(0x50000,a);
+    pthread_t waiter;
+    if (pthread_create(&waiter,NULL,wait_for_reused_slot,NULL)) abort();
+    int started=0;
+    for (unsigned i=0;i<500;i++) {
+        char status[256]={0};
+        host_wait_threads(status,sizeof status);
+        if (strstr(status,"in WaitForMultipleObjects")) { started=1; break; }
+        usleep(1000);
+    }
+    CALL("CloseHandle",a);
+    uint32_t replacement=event(0,1);
+    CALL("SetEvent",side);
+    void *result;
+    pthread_join(waiter,&result);
+    check("wait pins original event when its slot is closed and reused",started &&
+          replacement==a && (uintptr_t)result==0 && CALL("WaitForSingleObject",replacement,0)==0 &&
+          CALL("WaitForSingleObject",side,0)==0x102);
+    CALL("CloseHandle",side);
+    check("final close removes name even after slot reuse",!CALL("OpenEventA",0,0,name) && host_last_error==2);
+    CALL("CloseHandle",replacement);
+    check("double close reports invalid handle",!CALL("CloseHandle",replacement) && host_last_error==6);
+    uint32_t lock=CALL("CreateMutexA",0,1,name), lock2=CALL("OpenMutexA",0,0,name);
+    check("a mutex can reuse a closed event name", lock && lock2 && lock2!=lock &&
+          CALL("CloseHandle",lock) && CALL("ReleaseMutex",lock2));
+    CALL("CloseHandle",lock2);
+    check("invalid semaphore initial counts fail", !CALL("CreateSemaphoreA",0,2,1,0) && host_last_error==87);
+    uint32_t sem=CALL("CreateSemaphoreA",0,1,1,name),sem2=CALL("OpenSemaphoreA",0,0,name);
+    P32(0x53000,0xfeed);
+    check("excess semaphore release preserves count and output",sem && sem2 && sem!=sem2 &&
+          !CALL("ReleaseSemaphore",sem2,0x7fffffffu,0x53000) && host_last_error==298 &&
+          G32(0x53000)==0xfeed && CALL("WaitForSingleObject",sem,0)==0 &&
+          CALL("WaitForSingleObject",sem,0)==0x102);
+    P32(0x50000,sem);
+    if (pthread_create(&waiter,NULL,semaphore_later,(void *)(uintptr_t)sem2)) abort();
+    check("semaphore release wakes a blocked multiple wait",CALL("WaitForMultipleObjects",1,0x50000,1,500)==0);
+    pthread_join(waiter,NULL);
+    CALL("CloseHandle",sem);CALL("CloseHandle",sem2);
+    int ok=1;
+    for(unsigned i=0;i<1024;i++){
+        snprintf((char *)MEM+name,64,"LocalSemaphore.%u",i);
+        uint32_t h=CALL("CreateSemaphoreA",0,0,1,name);
+        uint32_t alias=CALL("OpenSemaphoreA",0,0,name);
+        if (!h || !alias || h==alias || !CALL("CloseHandle",h) || !CALL("CloseHandle",alias)) ok=0;
+    }
+    check("closed names do not exhaust old 128-entry table",ok);
+}
+#endif
 int main(void){
     MEM=calloc(1,4<<20);setenv("FNV_NO_QOS","1",1);setenv("FNV_TRACE_SYNC","1",1);
 #ifdef SKYRIM_RUNTIME_REGRESSIONS
@@ -54,6 +129,9 @@ int main(void){
         if (handles[i]!=(64u+i)*4u) abort();
     }
     check("handle table fills to exact capacity",handle_new(H_EVENT,&fixture)==0);
+    check("capacity failure does not spawn an unreachable worker",
+          !CALL("CreateThread",0,0,1,0,4,0) && host_last_error==4);
+    check("capacity failure cannot register a phantom event",!event(0,0) && host_last_error==4);
     handle_close(handles[5]);handle_close(handles[2]);handle_close(handles[SLOTS-1]);
     check("lowest freed handle is reused",handle_new(H_EVENT,&fixture)==handles[2]);
     check("second gap is reused",handle_new(H_EVENT,&fixture)==handles[5]);
@@ -61,6 +139,7 @@ int main(void){
     for(unsigned i=0;i<SLOTS;i++)handle_close(handles[i]);
     check("empty table returns original first slot",(handles[0]=handle_new(H_EVENT,&fixture))==256u);
     handle_close(handles[0]);
+    test_lifetime();
 #endif
     uint32_t a=event(0,1),b=event(0,0);P32(0x50000,a);P32(0x50004,b);
     check("wait-all unsatisfied returns timeout",CALL("WaitForMultipleObjects",2,0x50000,1,0)==0x102);
@@ -96,6 +175,9 @@ int main(void){
 #endif
         host_sync_diagnostics(&snapshot);
     }
+#endif
+#ifdef SKYRIM_RUNTIME_REGRESSIONS
+    for (unsigned i=64;i<65536;i++) if (handle_type(i*4u)) handle_close(i*4u);
 #endif
     return failures?1:0;
 }
