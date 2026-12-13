@@ -2,7 +2,7 @@
 
 ## Unreleased — iOS stability
 
-This work retains the 0.4.0.1 development identifier. Apple builds, gameplay and device measurements are pending. See the [Russian audit and test plan](docs/IOS-STABILITY-RU.md).
+This work retains the 0.4.0.1 development identifier. Xcode host and Catalyst checks passed. Gameplay and device measurements are pending. See the [Russian audit and test plan](docs/IOS-STABILITY-RU.md).
 
 ### Launcher and saves
 
@@ -28,6 +28,8 @@ This work retains the 0.4.0.1 development identifier. Apple builds, gameplay and
 
 - Select the translation cache by executable digest. Validate PE32 and translation inputs, include dependencies in object caching and check the staged IPA before replacing the output. Check Catalyst signing and package the upstream host license.
 - Extend portable regression fixtures and Apple-only integration tests. Keep all existing workflows manual. No game files or new plugin pack are distributed.
+- Add manual Codemagic workflows for public host checks, audio dependencies and private game builds. Verify input and output digests, the translation tools, required SKSE hooks and the source revision. Export only a checked IPA and a sanitized receipt.
+- Build pinned iPhoneOS FFmpeg libraries for xWMA and include their notices in the app.
 
 ## 0.4.0.1 — Launcher Visual Foundation
 

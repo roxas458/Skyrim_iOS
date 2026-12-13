@@ -8,7 +8,7 @@ Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scra
 
 **Skyrim_iOS is based on the source code of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios).** The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
 
-**Development build based on 0.4.0.1.** The current changes are awaiting a full Xcode build and physical device testing. Screenshots and performance figures below come from upstream. There are no new iPhone 13 measurements yet.
+**Development build based on 0.4.0.1.** Xcode host, diagnostic IPA and Catalyst checks passed on Apple Silicon. Physical device testing is pending. Screenshots and performance figures below come from upstream. There are no new iPhone 13 measurements yet.
 
 The ready menu opens **Play**, **Settings**, **Game Files**, **Save Manager**, **Mod Manager**, **Performance**, **Support** and **About**. Game Files can recheck the executable and inspect standard ESM and BSA headers. Performance stores a 30 or 60 FPS ceiling. Low Power Mode and serious heat can lower the effective target. Render scale changes take effect on launch.
 
@@ -20,7 +20,7 @@ The ready menu opens **Play**, **Settings**, **Game Files**, **Save Manager**, *
 
 A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit DirectX 9 "Oldrim", build `1.9.32.0.8`, Steam AppID `72850`), built by **static recompilation**: the game's x86 machine code is translated to C ahead of time and compiled directly into the app, so nothing is emulated or JIT-compiled at runtime. Direct3D 9 translates straight to **Metal** — no Wine, no DXVK, no MoltenVK, one layer.
 
-**Bring your own game:** this repository and `Skyrim_iOS.ipa` contain no copyrighted game assets (`Data/`, `.bsa`, `.esm`, textures, audio) or saves.
+**Bring your own game.** The IPA needs your original installation, including the matching executable and `Data/`. It contains native code generated from your executable. Keep the IPA, translation and any private build inputs out of public releases and source control.
 
 ---
 
@@ -129,7 +129,7 @@ Once finished, tap **Play** to launch Skyrim.
 
 ## Building from Source
 
-Requires an **Apple Silicon Mac** with **Xcode** (iOS SDK) and your own copy of **Skyrim (2011) `TESV.exe`**.
+Choose a local **Apple Silicon Mac** with **Xcode** (iOS SDK) or a [manual private Codemagic build](docs/CODEMAGIC.md). Both game builds require your own compatible **Skyrim (2011) `TESV.exe`** and its translation. The steps below cover a local Mac.
 
 Use the exact compatible executable for the generated sources. The local translation cache is keyed by the first 12 hex digits of its SHA-256. If using the existing Mac installer to produce the cache, use a **working copy** of your files. The installer moves the game into the Mac application bundle and normally deletes its build cache. Its `--keep-cache` option preserves the translation (see [Mac build notes](docs/MACOS-PORT.md)). For an existing translation, point `SKYRIM_GENERATED` at the directory containing `table.c`, `stubs.c` and `tu_*.c`, and `SKYRIM_EXE` at the matching executable. Keep those inputs private.
 
@@ -137,6 +137,7 @@ Use the exact compatible executable for the generated sources. The local transla
 # Use the verified public codec archive, or build from source with
 # python3 tools/build_codecs.py ios --out deps/codecs-ios
 python3 tools/fetch_codecs.py ios --out deps/codecs-ios/prefix
+bash scripts/build-ffmpeg-ios.sh                    # xWMA support, run once in a clean checkout
 scripts/build-ios.sh --check-only                   # validate local inputs without invoking Xcode
 scripts/build-ios.sh                                # build and verify unsigned build/Skyrim_iOS.ipa
 ```
