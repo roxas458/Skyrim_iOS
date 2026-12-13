@@ -72,7 +72,7 @@ FNVSteamCloudSyncPlan *FNVSteamCloudBuildSyncPlan(NSArray<FNVSteamCloudLocalFile
                                                   NSDictionary<NSString *, NSString *> * _Nullable syncedBaselineSHA1Hex);
 
 // Parses CCloud_GetAppFileChangelist_Response protobuf bytes and infers the upload prefix.
-NSArray<FNVSteamCloudFile *> *FNVSteamCloudParseChangelistResponse(NSData *protoData,
+NSArray<FNVSteamCloudFile *> * _Nullable FNVSteamCloudParseChangelistResponse(NSData *protoData,
                                                                    NSString * _Nullable * _Nullable outUploadPrefix);
 
 @interface FNVSteamCloud : NSObject
@@ -80,6 +80,9 @@ NSArray<FNVSteamCloudFile *> *FNVSteamCloudParseChangelistResponse(NSData *proto
 + (instancetype)shared;
 
 @property (nonatomic, readonly, nullable) NSURL *localSavesDirectory;
+// The host sets this before startup. Background sync may upload, but never
+// replace saves while the guest has access to them.
+@property (atomic) BOOL gameRunning;
 @property (nonatomic, readonly) BOOL isSignedIn;
 @property (nonatomic, readonly, nullable) NSString *signedInAccountName;
 @property (nonatomic, readonly) NSString *lastSyncSummary;
