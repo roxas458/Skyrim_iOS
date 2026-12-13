@@ -25,5 +25,6 @@ with tempfile.TemporaryDirectory(prefix='fnv-file-test-') as temp:
         run(*compiler,'-O1','-I',ROOT/'upstream/recomp/host','-I',ROOT/'upstream/recomp',
             ROOT/'tests/file_shims_case_test.c',ROOT/'upstream/recomp/host/shims_files.c','-o',binary)
         run(binary,fixture)
+        assert not list(fixture.rglob('.fnv-write-*')), 'Failed write left a staged file'
     finally:
         if attached:run('hdiutil','detach',mount)

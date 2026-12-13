@@ -37,9 +37,18 @@ uint32_t handle_new(int type, void *obj) {
 }
 void *handle_get(uint32_t h, int type) {
     uint32_t i = h / 4;
-    return i < MAXH && htab[i].type == type ? htab[i].obj : NULL;
+    pthread_mutex_lock(&hlock);
+    void *obj = i < MAXH && htab[i].type == type ? htab[i].obj : NULL;
+    pthread_mutex_unlock(&hlock);
+    return obj;
 }
-int handle_type(uint32_t h) { uint32_t i = h / 4; return i < MAXH ? htab[i].type : 0; }
+int handle_type(uint32_t h) {
+    uint32_t i = h / 4;
+    pthread_mutex_lock(&hlock);
+    int type = i < MAXH ? htab[i].type : 0;
+    pthread_mutex_unlock(&hlock);
+    return type;
+}
 void file_close_obj(void *obj) __attribute__((weak));
 void file_close_obj(void *obj) { (void)obj; }
 
