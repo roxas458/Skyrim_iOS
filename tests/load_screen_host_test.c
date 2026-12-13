@@ -63,6 +63,7 @@ int main(int argc, char **argv) {
     int modded = argc > 1 && !strcmp(argv[1], "modded");
     MEM = calloc(1, 0x02000000u);
     host_image_base = IMAGE_BASE;
+    input_publish_image(host_image_base, 0x02000000u - host_image_base);
     int lo, hi, rel, r;
 
     if (modded) {

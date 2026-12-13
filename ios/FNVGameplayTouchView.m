@@ -42,6 +42,8 @@
     NSMutableArray<FNVControlView *> *_controls;
     UIView *_stickRing, *_stickThumb;
     CADisplayLink *_tick;
+    NSMutableArray<NSNumber *> *_typedKeys;
+    NSUInteger _typingGeneration;
     FNVTextEntry _textEntry;  // follows the game's text-field count; see -followTextField
     int _textSeen;            // the last reading of that count, 2 until there has been one: for the log
     BOOL _raiseFailLogged;    // one line per field that could not get the keyboard, not one per retry
@@ -151,14 +153,23 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 
     _stickThumb.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.19];
 
-    // One tick per displayed frame: resends the camera deflection while a finger is held
-    // (a still finger produces no touch events) and raises the keyboard when a text field opens.
-    _tick = [CADisplayLink displayLinkWithTarget:self selector:@selector(onTick)];
-    [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willResign:)
         name:UIApplicationWillResignActiveNotification object:nil];
     return self;
+}
+
+// CADisplayLink retains its target. Stop it when this overlay leaves the
+// window so that an old view cannot keep publishing input over its successor.
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && !_tick) {
+        _tick = [CADisplayLink displayLinkWithTarget:self selector:@selector(onTick)];
+        [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    } else if (!self.window && _tick) {
+        [_tick invalidate];
+        _tick = nil;
+        [self resetTouches];
+    }
 }
 
 // Where the game's picture actually sits inside the view. The Metal layer is set to
@@ -320,10 +331,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 - (void)setControl:(NSInteger)i down:(BOOL)down preserveTap:(BOOL)preserveTap {
     const FNVControl *c = &kFNVControls[i];
     if (c->toggle) {
-        // A latching button acts on the press and ignores the release, so the finger is free
-        // again straight away. Releasing it is the next tap's job.
-        if (!down) return;
+        // A normal lift leaves the latch alone. UIKit can also cancel just
+        // this finger while the app stays active. Never leave it on then.
         uint32_t bit = 1u << i;
+        if (!down && (preserveTap || !(_latched & bit))) return;
         BOOL on = !(_latched & bit);
         _latched = on ? (_latched | bit) : (_latched & ~bit);
         fnv_pad_button(c->mask, on);
@@ -337,8 +348,6 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     case FNVControlTriggerLeft:  fnv_pad_trigger(0, down); break;
     case FNVControlTriggerRight: fnv_pad_trigger(1, down); break;
     case FNVControlPrimary:
-        // One button for both, chosen by whether the weapon is out. The overlay owns that
-        // state because the player toggles it here, with Weapon, so no game memory is read.
         // Release the same binding that was pressed, even if the game
         // changes weapon/menu state while the finger is held.
         if (down) _primaryUsesTrigger = _weaponDrawn && !_gameMode;
@@ -424,6 +433,10 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
                 _stickRing.center = p; _stickThumb.center = p;
             }
         } else if (!_lookTouch) {                          // open area: camera
+            if (_dragTouch) {
+                CGPoint last = [_dragTouch locationInView:self];
+                [_pressOrigins setObject:[NSValue valueWithCGPoint:last] forKey:_dragTouch];
+            }
             _lookTouch = touch; _dragTouch = nil; _lookOrigin = p; _lookDeflect = CGVectorMake(0, 0);
             FNVSwipeBegin(&_swipe,p.x,p.y,CACurrentMediaTime());
             [self publishLook];
@@ -440,14 +453,20 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
             // strike and turn at the same time instead of choosing between them.
             FNVControlView *hv = _controls[(NSUInteger)held.integerValue];
             if (kFNVControls[held.integerValue].kind == FNVControlDPad) [self dpadTo:p in:hv];
-            else if (kFNVControls[held.integerValue].camera_drag && !_lookTouch &&
-                     (!_dragTouch || _dragTouch == touch)) {
+            else if (!_gameMode && kFNVControls[held.integerValue].camera_drag) {
+                // A free-look finger takes priority. Rebase other contacts as
+                // they move so a handoff cannot replay their previous travel.
+                if (_lookTouch || (_dragTouch && _dragTouch != touch)) {
+                    [_pressOrigins setObject:[NSValue valueWithCGPoint:p] forKey:touch];
+                    continue;
+                }
+                CGPoint origin = [[_pressOrigins objectForKey:touch] CGPointValue];
                 if (_dragTouch != touch) {
+                    if (hypot(p.x - origin.x, p.y - origin.y) <= kLookDeadZone) continue;
                     _dragTouch = touch;
-                    CGPoint origin = [[_pressOrigins objectForKey:touch] CGPointValue];
                     FNVSwipeBegin(&_swipe,origin.x,origin.y,CACurrentMediaTime()-1.0/60.0);
                 }
-                [self updateLookFrom:hv.center to:p];
+                [self updateLookFrom:origin to:p];
             }
             continue;
         }
@@ -522,6 +541,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self releaseTouches:t preserveTap:NO]; }
 
 - (void)resetTouches {
+    [self cancelTyping];
     // Drop the latches first, so the loop below really does release every button rather than
     // toggling a latched one back on.
     for (NSUInteger i = 0; i < kFNVControlCount; i++) {
@@ -534,6 +554,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
     [self releaseTouches:[NSSet setWithArray:_pressed.keyEnumerator.allObjects] preserveTap:NO];
     _dpadMask=0;
+    _menuRequestedAt = 0;
     [_pressed removeAllObjects];
     [_pressOrigins removeAllObjects];
     _swipe = (FNVSwipe){0};
@@ -684,6 +705,7 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
 // already has it. On the iPad it is harmless: the controller is not a text input, so no keyboard
 // shows.
 - (void)putKeyboardAway {
+    [self cancelTyping];
     [self resignFirstResponder];
     for (UIResponder *r = self.nextResponder; r; r = r.nextResponder) {
         if ([r isKindOfClass:UIViewController.class]) {
@@ -693,48 +715,36 @@ static NSString *HUDSymbol(const FNVControl *c, BOOL drawn, uint8_t mode) {
     }
 }
 
-static const uint8_t kLetterDIK[26] = {
-    0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
-    0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C };
-
-static int FNVDikForChar(unichar c, int *shift) {
-    *shift = 0;
-    if (c >= 'a' && c <= 'z') return kLetterDIK[c - 'a'];
-    if (c >= 'A' && c <= 'Z') { *shift = 1; return kLetterDIK[c - 'A']; }
-    switch (c) {
-    case '1': return 0x02;  case '2': return 0x03;  case '3': return 0x04;  case '4': return 0x05;
-    case '5': return 0x06;  case '6': return 0x07;  case '7': return 0x08;  case '8': return 0x09;
-    case '9': return 0x0A;  case '0': return 0x0B;
-    case ' ': return 0x39;  case '\t': return 0x0F;
-    case '\n': case '\r': return 0x1C;
-    case '-': return 0x0C;  case '=': return 0x0D;  case '[': return 0x1A;  case ']': return 0x1B;
-    case ';': return 0x27;  case '\'': return 0x28; case '`': return 0x29;  case '\\': return 0x2B;
-    case ',': return 0x33;  case '.': return 0x34;  case '/': return 0x35;
-    case '!': *shift = 1; return 0x02;  case '@': *shift = 1; return 0x03;
-    case '#': *shift = 1; return 0x04;  case '$': *shift = 1; return 0x05;
-    case '%': *shift = 1; return 0x06;  case '^': *shift = 1; return 0x07;
-    case '&': *shift = 1; return 0x08;  case '*': *shift = 1; return 0x09;
-    case '(': *shift = 1; return 0x0A;  case ')': *shift = 1; return 0x0B;
-    case '_': *shift = 1; return 0x0C;  case '+': *shift = 1; return 0x0D;
-    case '{': *shift = 1; return 0x1A;  case '}': *shift = 1; return 0x1B;
-    case ':': *shift = 1; return 0x27;  case '"': *shift = 1; return 0x28;
-    case '~': *shift = 1; return 0x29;  case '|': *shift = 1; return 0x2B;
-    case '<': *shift = 1; return 0x33;  case '>': *shift = 1; return 0x34;
-    case '?': *shift = 1; return 0x35;
-    default: return 0;
-    }
+// Keep each down and up visible for at least one 30 Hz poll. In particular,
+// a second copy of the same key must not merge with a held first copy.
+- (void)cancelTyping {
+    ++_typingGeneration;
+    unsigned current = _typedKeys.firstObject.unsignedIntValue;
+    if (current) input_key(current & 255, 0);
+    if (current & 256) input_key(0x2A, 0);
+    [_typedKeys removeAllObjects];
 }
 
-// The guest polls once per frame, so the key is held briefly rather than pressed and released
-// inside one turn of the run loop, which a poll could miss.
-- (void)tapKey:(int)dik shift:(int)shift {
-    if (!dik) return;
-    if (shift) input_key(0x2A, 1);
-    input_key(dik, 1);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)),
-                   dispatch_get_main_queue(), ^{
-        input_key(dik, 0);
-        if (shift) input_key(0x2A, 0);
+- (void)typeNextKey {
+    unsigned current = _typedKeys.firstObject.unsignedIntValue;
+    if (!current) return;
+    if (current & 256) input_key(0x2A, 1);
+    input_key(current & 255, 1);
+    NSUInteger generation = _typingGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        FNVGameplayTouchView *view = weakSelf;
+        if (!view || view->_typingGeneration != generation) return;
+        input_key(current & 255, 0);
+        if (current & 256) input_key(0x2A, 0);
+        // Keep the head in the queue until the gap ends so a paste or a
+        // new UIKit key callback cannot start a second concurrent sequence.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            FNVGameplayTouchView *owner = weakSelf;
+            if (!owner || owner->_typingGeneration != generation) return;
+            [owner->_typedKeys removeObjectAtIndex:0];
+            [owner typeNextKey];
+        });
     });
 }
 
@@ -759,12 +769,16 @@ static int FNVDikForChar(unichar c, int *shift) {
 - (UITextSpellCheckingType)spellCheckingType { return UITextSpellCheckingTypeNo; }
 
 - (void)insertText:(NSString *)text {
-    for (NSUInteger i = 0; i < text.length; i++) {
+    if (!_typedKeys) _typedKeys = [NSMutableArray array];
+    BOOL start = !_typedKeys.count;
+    for (NSUInteger i = 0; i < text.length && _typedKeys.count < 256; i++) {
         int shift = 0;
-        [self tapKey:FNVDikForChar([text characterAtIndex:i], &shift) shift:shift];
+        int dik = input_char_to_dik([text characterAtIndex:i], &shift);
+        if (dik) [_typedKeys addObject:@(dik | (shift << 8))];
     }
+    if (start) [self typeNextKey];
 }
-- (void)deleteBackward { [self tapKey:0x0E shift:0]; }
+- (void)deleteBackward { [self insertText:@"\b"]; }
 
 - (void)dealloc {
     [_tick invalidate];

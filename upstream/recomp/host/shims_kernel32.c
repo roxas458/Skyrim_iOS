@@ -1,6 +1,5 @@
 // kernel32 (and friends) shims, grown one trap at a time. Each shim reads its arguments from the
 // guest stack, does the work natively, sets EAX and pops like the real stdcall export.
-#include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +12,6 @@ const char *host_saved_cmdline;
 _Thread_local uint32_t host_last_error;
 #define last_error host_last_error
 static uint32_t cmdline_a, cmdline_w;
-static uint32_t teb_main;
 
 void host_init_args(int argc, char **argv) {
     char buf[4096] = "TESV.exe";
@@ -48,7 +46,6 @@ void host_thread_init(CPU *c, uint32_t stack_size) {
     SETREG(c, 272, teb);                       // FS_OFFSET
     SETREG(c, R_ESP, stack + stack_size - 64);
     { uint16_t fcw = 0x037Fu; uint32_t mxcsr = 0x1F80u; memcpy(c->r + 4256, &fcw, 2); memcpy(c->r + 4244, &mxcsr, 4); }
-    if (!teb_main) teb_main = teb;
 }
 
 // ---- shims -----------------------------------------------------------------------------------
@@ -129,9 +126,16 @@ SHIM(GetModuleFileNameA_) {
     uint32_t buf = ARG(c, 1), n = ARG(c, 2);
     const char *name = "C:\\Games\\Skyrim\\TESV.exe";
     uint32_t l = (uint32_t)strlen(name);
-    if (l >= n) l = n - 1;
-    memcpy(MEM + buf, name, l); MEM[buf + l] = 0;
-    RET(c, l, 3);
+    if (!buf || !n || (uint64_t)buf + (n > l ? l + 1 : n) > (1ull << 32)) {
+        last_error = 87;
+        RET(c, 0, 3);
+        return;
+    }
+    if (l >= n) last_error = 122;
+    uint32_t copied = l >= n ? n - 1 : l;
+    memcpy(MEM + buf, name, copied);
+    MEM[buf + copied] = 0;
+    RET(c, l >= n ? n : l, 3);
 }
 SHIM(GetCurrentProcess_) { RET(c, 0xFFFFFFFFu, 0); }
 SHIM(GetCurrentThread_) { RET(c, 0xFFFFFFFEu, 0); }
@@ -162,9 +166,9 @@ SHIM(IsDebuggerPresent_) { RET(c, 0, 0); }
 SHIM(HeapCreate_) { RET(c, 0x00F00000u, 3); }
 SHIM(GetProcessHeap_) { RET(c, 0x00F00000u, 0); }
 SHIM(HeapDestroy_) { RET(c, 1, 1); }
-SHIM(HeapAlloc_) { uint32_t f = ARG(c, 1), n = ARG(c, 2); uint32_t p = gmalloc(n); (void)f; RET(c, p, 3); }
+SHIM(HeapAlloc_) { RET(c, gheap_try_alloc(ARG(c, 2)), 3); }
 SHIM(HeapFree_) { gfree(ARG(c, 2)); RET(c, 1, 3); }
-SHIM(HeapReAlloc_) { RET(c, grealloc(ARG(c, 2), ARG(c, 3)), 4); }
+SHIM(HeapReAlloc_) { RET(c, gheap_try_realloc(ARG(c, 2), ARG(c, 3)), 4); }
 SHIM(HeapSize_) { RET(c, gsize(ARG(c, 2)), 3); }
 // VirtualAlloc keeps a list of reserved ranges so a fixed-address reservation that overlaps the
 // image or an earlier reservation fails (ERROR_INVALID_ADDRESS) exactly like on Windows; the game's
@@ -191,7 +195,13 @@ static void VirtualAlloc_locked(CPU *c) {
     }
     uint64_t end=((uint64_t)a+n+4095)&~4095ull;
     if(end>0xffffffffu || n>0xeffff000u){last_error=87;RET(c,0,4);return;}
-    if (!a) { if(nres==MAXRES){last_error=8;RET(c,0,4);return;}uint32_t p = gpages(n); reserve(p, p + ((n + 0xFFF) & ~0xFFFu)); RET(c, p, 4); return; }
+    if (!a) {
+        uint32_t p = nres < MAXRES ? gheap_try_pages(n) : 0;
+        if (!p) last_error = 8; // ERROR_NOT_ENOUGH_MEMORY
+        else reserve(p, p + (uint32_t)end);
+        RET(c, p, 4);
+        return;
+    }
     uint32_t lo = a & ((type&0x2000)?~0xffffu:~0xfffu), hi = (uint32_t)end;
     int i = overlaps(lo, hi);
     if (type & 0x2000) {                        // MEM_RESERVE at a fixed address
@@ -209,7 +219,22 @@ static void VirtualAlloc_locked(CPU *c) {
 }
 SHIM(VirtualFree_) {
     uint32_t a = ARG(c, 0), n = ARG(c, 1), type = ARG(c, 2);
-    if ((type & 0x4000) && a && n && (uint64_t)a + n <= 0x100000000ull) memset(MEM + a, 0, n);
+    if (type == 0x4000) { // MEM_DECOMMIT, including partial pages
+        uint32_t lo = a & ~0xFFFu;
+        uint64_t end = ((uint64_t)a + n + 4095) & ~4095ull;
+        pthread_mutex_lock(&va_lk);
+        int i = end <= UINT32_MAX ? overlaps(lo, n ? (uint32_t)end : lo + 1) : -1;
+        // The first two entries protect the null page and the loaded image.
+        if (i < 2 || lo < res[i].lo || end > res[i].hi || (!n && a != res[i].lo)) {
+            pthread_mutex_unlock(&va_lk);
+            last_error = 487;
+            RET(c, 0, 3);
+            return;
+        }
+        if (!n) end = res[i].hi;
+        memset(MEM + lo, 0, (size_t)(end - lo));
+        pthread_mutex_unlock(&va_lk);
+    }
     RET(c, 1, 3);
 }
 SHIM(VirtualQuery_) { RET(c, 0, 3); }

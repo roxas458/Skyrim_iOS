@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -144,7 +145,7 @@ void w2a(uint32_t w, char *out, size_t n) {
 }
 uint32_t wlen(uint32_t w) { uint32_t i = 0; uint16_t ch; for (;; i++) { memcpy(&ch, MEM + w + 2 * i, 2); if (!ch) return i; } }
 
-static int trace_files(void) { static int t = -1; if (t < 0) t = getenv("FNV_TRACE_FILES") != NULL; return t; }
+static int trace_files(void) { static _Thread_local int t = -1; if (t < 0) t = getenv("FNV_TRACE_FILES") != NULL; return t; }
 
 // ---- files -----------------------------------------------------------------------------------
 typedef struct {
@@ -154,21 +155,58 @@ typedef struct {
     uint8_t ess_mode;       // 0=none, 1=read .ess, 2=write .ess
     uint8_t ess_load_fired;
     uint64_t ess_size;
-    uint64_t ess_max_end;
-    uint64_t ess_written;
+    uint8_t ess_written, ess_failed;
+    unsigned refs;
 } FileObj;
 
+// The table owns one reference. CloseHandle detaches the slot before calling
+// file_close_obj. Hold this lock across lookup and retain so a concurrent close
+// cannot free the object or recycle the descriptor underneath a pending read.
+// Never hold either lock during I/O or plugin callbacks.
+static pthread_mutex_t file_refs = PTHREAD_MUTEX_INITIALIZER;
+static FileObj *fobj(uint32_t h) {
+    pthread_mutex_lock(&file_refs);
+    FileObj *f = handle_get(h, H_FILE);
+    if (f) f->refs++;
+    pthread_mutex_unlock(&file_refs);
+    return f;
+}
 void file_close_obj(void *obj) {
     FileObj *f = obj;
     if (!f) return;
+    pthread_mutex_lock(&file_refs);
+    unsigned remaining = --f->refs;
+    pthread_mutex_unlock(&file_refs);
+    if (remaining) return;
     char *saved_path = f->host_path;
-    int save_notify = (f->ess_mode == 2 && f->ess_written > 0 && saved_path && saved_path[0]);
-    if (f->fd >= 0) close(f->fd);
+    int save_notify = (f->ess_mode == 2 && f->ess_written && !f->ess_failed && saved_path && saved_path[0]);
+    if (f->fd >= 0 && close(f->fd) != 0) save_notify = 0;
     free(f);
-    if (save_notify && skse_cosave_notify_save) skse_cosave_notify_save(saved_path);
+    if (save_notify) skse_cosave_notify_save(saved_path);
     free(saved_path);
 }
 
+static void release_file(FileObj **f) { file_close_obj(*f); }
+// Apple Clang and GCC run this on every normal return, including error paths.
+#define FILE_REF(name, handle) FileObj *name __attribute__((cleanup(release_file))) = fobj(handle)
+
+static uint32_t file_error(int error) {
+    switch (error) {
+        case EBADF: return 6;                         // ERROR_INVALID_HANDLE
+        case ENOENT: return 2;
+        case EEXIST: return 80;
+        case ENOSPC: case EDQUOT: case EFBIG: return 112;         // ERROR_DISK_FULL
+        case EACCES: case EPERM: case EISDIR: case EROFS: return 5;
+        case EMFILE: case ENFILE: return 4;
+        case EINVAL: return 87;
+        default: return 29;                           // ERROR_WRITE_FAULT
+    }
+}
+static int flush_fd(int fd) {
+    int r;
+    do { r = fsync(fd); } while (r < 0 && errno == EINTR);
+    return r == 0;
+}
 static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
     char path[1024]; time_t vmtime = 0;
     host_path_with_mtime(winpath, path, sizeof path, &vmtime);
@@ -183,6 +221,10 @@ static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
     case 4: fl |= O_CREAT; break;                 // OPEN_ALWAYS
     case 5: fl |= O_TRUNC; break;                 // TRUNCATE_EXISTING
     }
+    if (disp < 1 || disp > 5 || ((fl & O_TRUNC) && (fl & O_ACCMODE) == O_RDONLY)) {
+        SETERR(87);
+        return 0xFFFFFFFFu;
+    }
     int fd = open(path, fl, 0644);
     int error=fd<0?errno:0;
     if (trace_files()) fprintf(stderr, "[file] open %s (%s) -> %d errno=%d\n", winpath, path, fd,error);
@@ -192,6 +234,7 @@ static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
     }
     FileObj *f = calloc(1, sizeof *f);
     if (!f) { close(fd); SETERR(8); return 0xFFFFFFFFu; }
+    f->refs = 1;
     f->fd = fd;
     f->virtual_mtime = vmtime;
     if (ends_with_ess(path)) {
@@ -213,24 +256,19 @@ static uint32_t open_file(const char *winpath, uint32_t access, uint32_t disp) {
 }
 SHIM(CreateFileA) { RET(c, open_file(GSTR(ARG(c, 0)), ARG(c, 1), ARG(c, 4)), 7); }
 SHIM(CreateFileW) { char p[1024]; w2a(ARG(c, 0), p, sizeof p); RET(c, open_file(p, ARG(c, 1), ARG(c, 4)), 7); }
-static FileObj *fobj(uint32_t h) { return handle_get(h, H_FILE); }
 static void maybe_fire_ess_load(FileObj *f, uint64_t end_pos) {
-    if (!f || f->ess_mode != 1 || f->ess_load_fired) return;
-    if (end_pos > f->ess_max_end) f->ess_max_end = end_pos;
-    uint64_t thresh = (f->ess_size >= 65536u) ? (f->ess_size * 3u) / 4u : f->ess_size;
-    if (f->ess_max_end >= thresh) {
-        f->ess_load_fired = 1;
-        if (skse_cosave_notify_load) skse_cosave_notify_load(f->host_path);
-    }
+    uint64_t thresh = f->ess_size >= 65536u ? (f->ess_size * 3u) / 4u : f->ess_size;
+    if (end_pos >= thresh && !__atomic_exchange_n(&f->ess_load_fired, 1, __ATOMIC_RELAXED))
+        skse_cosave_notify_load(f->host_path);
 }
 SHIM(ReadFile) {
-    FileObj *f = fobj(ARG(c, 0)); uint32_t buf = ARG(c, 1), n = ARG(c, 2), got = ARG(c, 3);
+    FILE_REF(f, ARG(c, 0)); uint32_t buf = ARG(c, 1), n = ARG(c, 2), got = ARG(c, 3);
     ssize_t r = -1;
     if (f) {
         uint64_t t0 = host_io_in(n);
         do { r = read(f->fd, MEM + buf, n); } while (r < 0 && errno == EINTR);
         host_io_out(n, t0);
-        if (r > 0 && f->ess_mode == 1 && !f->ess_load_fired) {
+        if (r > 0 && f->ess_mode == 1 && !__atomic_load_n(&f->ess_load_fired, __ATOMIC_RELAXED)) {
             off_t cur = lseek(f->fd, 0, SEEK_CUR);
             if (cur > 0) maybe_fire_ess_load(f, (uint64_t)cur);
         }
@@ -238,21 +276,43 @@ SHIM(ReadFile) {
     if (got) P32(got, r > 0 ? (uint32_t)r : 0);
     RET(c, r >= 0, 5);
 }
-SHIM(WriteFile) {
-    uint32_t h = ARG(c, 0), buf = ARG(c, 1), n = ARG(c, 2), put = ARG(c, 3);
-    ssize_t r;
-    if (h >= 0x10 && h <= 0x13) r = write(2, MEM + buf, n);        // std handles -> stderr
-    else {
-        FileObj *f = fobj(h);
-        r = f ? write(f->fd, MEM + buf, n) : -1;
-        if (f && f->ess_mode == 2 && r > 0) f->ess_written += (uint64_t)r;
+// A successful Win32 disk write must not silently lose a short POSIX write.
+// For a failed partial save, keep the old cosave and report the byte count.
+static int write_all(FileObj *f, int fd, const uint8_t *data, uint32_t size,
+                     const off_t *offset, uint32_t *done) {
+    *done = 0;
+    if (offset && (*offset < 0 || *offset > INT64_MAX - size)) {
+        errno = EINVAL;
+    } else {
+        while (*done < size) {
+            ssize_t r = offset ? pwrite(fd, data + *done, size - *done, *offset + *done)
+                               : write(fd, data + *done, size - *done);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) { if (!r) errno = EIO; break; }
+            *done += (uint32_t)r;
+        }
+        if (*done == size) {
+            if (f && f->ess_mode == 2 && size) __atomic_store_n(&f->ess_written, 1, __ATOMIC_RELAXED);
+            return 1;
+        }
     }
-    if (put) P32(put, r > 0 ? (uint32_t)r : 0);
-    RET(c, r >= 0, 5);
+    if (f && f->ess_mode == 2) __atomic_store_n(&f->ess_failed, 1, __ATOMIC_RELAXED);
+    SETERR(file_error(errno));
+    return 0;
+}
+SHIM(WriteFile) {
+    uint32_t h = ARG(c, 0), buf = ARG(c, 1), n = ARG(c, 2), put = ARG(c, 3), done = 0;
+    FILE_REF(f, h);
+    int ok = 0;
+    if (h >= 0x10 && h <= 0x13) ok = write_all(NULL, 2, MEM + buf, n, NULL, &done);
+    else if (f) ok = write_all(f, f->fd, MEM + buf, n, NULL, &done);
+    else SETERR(6);
+    if (put) P32(put, done);
+    RET(c, ok, 5);
 }
 static uint64_t unix_to_ft(time_t t) { return ((uint64_t)t + 11644473600ull) * 10000000ull; }
 SHIM(ReadFileEx) {
-    FileObj *f = fobj(ARG(c, 0)); uint32_t buf = ARG(c, 1), n = ARG(c, 2), ov = ARG(c, 3), cb = ARG(c, 4);
+    FILE_REF(f, ARG(c, 0)); uint32_t buf = ARG(c, 1), n = ARG(c, 2), ov = ARG(c, 3), cb = ARG(c, 4);
     if (!f || !ov) { SETERR(6); RET(c, 0, 5); return; }
     off_t off = (off_t)(((uint64_t)G32(ov + 12) << 32) | G32(ov + 8));
     uint64_t t0 = host_io_in(n);
@@ -260,7 +320,7 @@ SHIM(ReadFileEx) {
     do { r = pread(f->fd, MEM + buf, n, off); } while (r < 0 && errno == EINTR);
     host_io_out(n, t0);
     if (r < 0) { SETERR(38); RET(c, 0, 5); return; }
-    if (r > 0 && f->ess_mode == 1 && !f->ess_load_fired) {
+    if (r > 0 && f->ess_mode == 1 && !__atomic_load_n(&f->ess_load_fired, __ATOMIC_RELAXED)) {
         maybe_fire_ess_load(f, (uint64_t)off + (uint64_t)r);
     }
     P32(ov, 0); P32(ov + 4, (uint32_t)r);
@@ -268,19 +328,18 @@ SHIM(ReadFileEx) {
     SETERR(0); RET(c, 1, 5);
 }
 SHIM(WriteFileEx) {
-    FileObj *f = fobj(ARG(c, 0)); uint32_t buf = ARG(c, 1), n = ARG(c, 2), ov = ARG(c, 3), cb = ARG(c, 4);
+    FILE_REF(f, ARG(c, 0)); uint32_t buf = ARG(c, 1), n = ARG(c, 2), ov = ARG(c, 3), cb = ARG(c, 4);
     if (!f || !ov) { SETERR(6); RET(c, 0, 5); return; }
     off_t off = (off_t)(((uint64_t)G32(ov + 12) << 32) | G32(ov + 8));
-    ssize_t r = pwrite(f->fd, MEM + buf, n, off);
-    if (r < 0) { SETERR(29); RET(c, 0, 5); return; }
-    if (f->ess_mode == 2 && r > 0) f->ess_written += (uint64_t)r;
-    P32(ov, 0); P32(ov + 4, (uint32_t)r);
-    host_queue_io_apc(cb, 0, (uint32_t)r, ov);
+    uint32_t done;
+    if (!write_all(f, f->fd, MEM + buf, n, &off, &done)) { RET(c, 0, 5); return; }
+    P32(ov, 0); P32(ov + 4, done);
+    host_queue_io_apc(cb, 0, done, ov);
     SETERR(0); RET(c, 1, 5);
 }
 SHIM(PeekNamedPipe) { SETERR(6); RET(c, 0, 6); }
 SHIM(GetFileTime) {
-    FileObj *f = fobj(ARG(c, 0)); struct stat st;
+    FILE_REF(f, ARG(c, 0)); struct stat st;
     if (!f || fstat(f->fd, &st)) { SETERR(6); RET(c, 0, 4); return; }
     time_t mtime = f->virtual_mtime ? f->virtual_mtime : st.st_mtime;
     uint64_t ct = unix_to_ft(mtime), at = unix_to_ft(st.st_atime), wt = unix_to_ft(mtime);
@@ -289,9 +348,9 @@ SHIM(GetFileTime) {
     if (ARG(c, 3)) memcpy(MEM + ARG(c, 3), &wt, 8);
     RET(c, 1, 4);
 }
-SHIM(SetFileTime) { RET(c, fobj(ARG(c, 0)) != NULL, 4); }
+SHIM(SetFileTime) { FILE_REF(f, ARG(c, 0)); RET(c, f != NULL, 4); }
 SHIM(GetFileInformationByHandle) {
-    FileObj *f = fobj(ARG(c, 0)); uint32_t out = ARG(c, 1); struct stat st;
+    FILE_REF(f, ARG(c, 0)); uint32_t out = ARG(c, 1); struct stat st;
     if (!f || !out || fstat(f->fd, &st)) { SETERR(6); RET(c, 0, 2); return; }
     memset(MEM + out, 0, 52);
     P32(out, S_ISDIR(st.st_mode) ? 0x10 : 0x80);
@@ -304,52 +363,124 @@ SHIM(GetFileInformationByHandle) {
     RET(c, 1, 2);
 }
 SHIM(GetFileSize) {
-    FileObj *f = fobj(ARG(c, 0)); struct stat st;
+    FILE_REF(f, ARG(c, 0)); struct stat st;
     if (!f || fstat(f->fd, &st)) { RET(c, 0xFFFFFFFFu, 2); return; }
     if (ARG(c, 1)) P32(ARG(c, 1), (uint32_t)((uint64_t)st.st_size >> 32));
     RET(c, (uint32_t)st.st_size, 2);
 }
 SHIM(GetFileSizeEx) {
-    FileObj *f = fobj(ARG(c, 0)); struct stat st;
+    FILE_REF(f, ARG(c, 0)); struct stat st;
     if (!f || fstat(f->fd, &st)) { RET(c, 0, 2); return; }
     uint64_t sz = (uint64_t)st.st_size; memcpy(MEM + ARG(c, 1), &sz, 8);
     RET(c, 1, 2);
 }
 SHIM(SetFilePointer) {
-    FileObj *f = fobj(ARG(c, 0)); int64_t d = (int32_t)ARG(c, 1);
+    FILE_REF(f, ARG(c, 0)); int64_t d = (int32_t)ARG(c, 1);
     if (ARG(c, 2)) d = (int64_t)(((uint64_t)G32(ARG(c, 2)) << 32) | (uint32_t)ARG(c, 1));
     off_t r = f ? lseek(f->fd, d, (int)ARG(c, 3)) : -1;
     if (ARG(c, 2) && r >= 0) P32(ARG(c, 2), (uint32_t)((uint64_t)r >> 32));
     RET(c, r < 0 ? 0xFFFFFFFFu : (uint32_t)r, 4);
 }
 SHIM(SetFilePointerEx) {
-    FileObj *f = fobj(ARG(c, 0));
+    FILE_REF(f, ARG(c, 0));
     int64_t d = (int64_t)(((uint64_t)ARG(c, 2) << 32) | ARG(c, 1));
     off_t r = f ? lseek(f->fd, d, (int)ARG(c, 4)) : -1;
     if (ARG(c, 3) && r >= 0) { uint64_t v = (uint64_t)r; memcpy(MEM + ARG(c, 3), &v, 8); }
     RET(c, r >= 0, 5);
 }
-SHIM(SetEndOfFile) { FileObj *f = fobj(ARG(c, 0)); RET(c, f && ftruncate(f->fd, lseek(f->fd, 0, SEEK_CUR)) == 0, 1); }
-SHIM(FlushFileBuffers) { RET(c, 1, 1); }
+SHIM(SetEndOfFile) {
+    FILE_REF(f, ARG(c, 0));
+    off_t position = f ? lseek(f->fd, 0, SEEK_CUR) : -1;
+    int ok = position >= 0 && ftruncate(f->fd, position) == 0;
+    if (!ok) {
+        SETERR(f ? file_error(errno) : 6);
+        if (f && f->ess_mode == 2) __atomic_store_n(&f->ess_failed, 1, __ATOMIC_RELAXED);
+    }
+    RET(c, ok, 1);
+}
+SHIM(FlushFileBuffers) {
+    FILE_REF(f, ARG(c, 0));
+    int ok = f && flush_fd(f->fd);
+    if (!ok) {
+        SETERR(f ? file_error(errno) : 6);
+        if (f && f->ess_mode == 2) __atomic_store_n(&f->ess_failed, 1, __ATOMIC_RELAXED);
+    }
+    RET(c, ok, 1);
+}
 SHIM(DeleteFileA) {
     char p[1024]; host_path(GSTR(ARG(c, 0)), p, sizeof p);
     int ok = (unlink(p) == 0);
-    if (ok && ends_with_ess(p) && skse_cosave_notify_delete) skse_cosave_notify_delete(p);
+    if (ok && ends_with_ess(p)) skse_cosave_notify_delete(p);
     RET(c, ok, 1);
 }
 SHIM(MoveFileA) {
     char a[1024], b[1024]; host_path(GSTR(ARG(c, 0)), a, sizeof a); host_path(GSTR(ARG(c, 1)), b, sizeof b);
     int ok = (rename(a, b) == 0);
-    if (ok && ends_with_ess(b) && skse_cosave_notify_save) skse_cosave_notify_save(b);
+    if (ok && ends_with_ess(b)) skse_cosave_notify_save(b);
     RET(c, ok, 2);
+}
+// Write beside the destination, then publish the complete file in one step.
+// link() provides an atomic fail-if-exists operation without a check/rename gap.
+typedef struct { char tmp[1060]; FILE *stream; } StagedFile;
+static int stage_open(StagedFile *out, const char *path) {
+    const char *slash = strrchr(path, '/');
+    int prefix = slash ? (int)(slash - path + 1) : 0;
+    snprintf(out->tmp, sizeof out->tmp, "%.*s.fnv-write-XXXXXX", prefix, path);
+    int fd = mkstemp(out->tmp);
+    if (fd < 0) return 0;
+    out->stream = fdopen(fd, "wb");
+    if (out->stream) return 1;
+    int error = errno;
+    close(fd);
+    unlink(out->tmp);
+    errno = error;
+    return 0;
+}
+static int stage_finish(StagedFile *out, const char *path, int ok, int exclusive) {
+    if (ok) ok = !ferror(out->stream) && !fflush(out->stream) && flush_fd(fileno(out->stream));
+    int error = errno;
+    if (fclose(out->stream) && ok) { error = errno; ok = 0; }
+    if (ok) {
+        ok = (exclusive ? link(out->tmp, path) : rename(out->tmp, path)) == 0;
+        error = errno;
+    }
+    if (!ok || exclusive) unlink(out->tmp);
+    errno = error;
+    return ok;
+}
+static int copy_file(const char *from, const char *to, int exclusive) {
+    FILE *in = fopen(from, "rb");
+    if (!in) return 0;
+    struct stat src, dst;
+    int ok = !fstat(fileno(in), &src);
+    if (ok && !S_ISREG(src.st_mode)) { ok = 0; errno = EACCES; }
+    if (ok && !stat(to, &dst)) {
+        if (exclusive) { ok = 0; errno = EEXIST; }
+        else if (!S_ISREG(dst.st_mode) || (src.st_dev == dst.st_dev && src.st_ino == dst.st_ino)) {
+            ok = 0; errno = EACCES;
+        }
+    }
+    StagedFile out;
+    if (!ok || !stage_open(&out, to)) {
+        int error = errno;
+        fclose(in);
+        errno = error;
+        return 0;
+    }
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+        if (fwrite(buf, 1, n, out.stream) != n) { ok = 0; break; }
+    }
+    if (ferror(in)) ok = 0;
+    if (fclose(in)) ok = 0;
+    return stage_finish(&out, to, ok, exclusive);
 }
 SHIM(CopyFileA) {
     char a[1024], b[1024]; host_path(GSTR(ARG(c, 0)), a, sizeof a); host_path(GSTR(ARG(c, 1)), b, sizeof b);
-    FILE *in = fopen(a, "rb"), *out = in ? fopen(b, "wb") : NULL; int ok = in && out;
-    char buf[65536]; size_t n;
-    while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
-    if (in) fclose(in); if (out) fclose(out);
-    if (ok && ends_with_ess(b) && skse_cosave_notify_copy) skse_cosave_notify_copy(a, b);
+    int ok = copy_file(a, b, ARG(c, 2) != 0);
+    if (!ok) SETERR(file_error(errno));
+    else if (ends_with_ess(b)) skse_cosave_notify_copy(a, b);
     RET(c, ok, 3);
 }
 SHIM(CreateDirectoryA) {
@@ -449,11 +580,20 @@ static int find_fill(FindObj *f, uint32_t out) {
     return 0;
 }
 
+static uint32_t publish_search(FindObj *f) {
+    uint32_t h = handle_new(H_FIND, f);
+    if (h) return h;
+    if (f->d) closedir(f->d);
+    free(f);
+    SETERR(4);
+    return 0xFFFFFFFFu;
+}
 SHIM(FindFirstFileA) {
     const char *win = GSTR(ARG(c, 0));
     char raw[1024];
     win_to_tmp(win, raw, sizeof raw);
     FindObj *f = calloc(1, sizeof *f);
+    if (!f) { SETERR(8); RET(c, 0xFFFFFFFFu, 2); return; }
     char *slash = strrchr(raw, '/');
     char dir_raw[1024];
     if (slash) {
@@ -475,7 +615,7 @@ SHIM(FindFirstFileA) {
                 f->vfs_count = count;
                 f->vfs_idx = 0;
                 if (!find_fill(f, ARG(c, 1))) { free(f); SETERR(2); RET(c, 0xFFFFFFFFu, 2); return; }
-                RET(c, handle_new(H_FIND, f), 2);
+                RET(c, publish_search(f), 2);
                 return;
             }
         }
@@ -484,18 +624,33 @@ SHIM(FindFirstFileA) {
     existing_path_case(dir_raw, f->dir, sizeof f->dir);
     f->d = opendir(f->dir);
     if (!f->d || !find_fill(f, ARG(c, 1))) { if (f->d) closedir(f->d); free(f); SETERR(2); RET(c, 0xFFFFFFFFu, 2); return; }
-    RET(c, handle_new(H_FIND, f), 2);
+    RET(c, publish_search(f), 2);
 }
+static pthread_mutex_t search_lock = PTHREAD_MUTEX_INITIALIZER;
 SHIM(FindNextFileA) {
+    pthread_mutex_lock(&search_lock);
     FindObj *f = handle_get(ARG(c, 0), H_FIND);
     int ok = f && find_fill(f, ARG(c, 1));
+    pthread_mutex_unlock(&search_lock);
     if (!ok) SETERR(18);    // ERROR_NO_MORE_FILES
     RET(c, ok, 2);
 }
-SHIM(FindClose) { FindObj *f = handle_get(ARG(c, 0), H_FIND); if (f) { if (f->d) closedir(f->d); free(f); handle_close(ARG(c, 0)); } RET(c, 1, 1); }
+SHIM(FindClose) {
+    pthread_mutex_lock(&search_lock);
+    FindObj *f = handle_get(ARG(c, 0), H_FIND);
+    int ok = f != NULL;
+    if (f) {
+        handle_close(ARG(c, 0));
+        if (f->d) closedir(f->d);
+        free(f);
+    } else SETERR(6);
+    pthread_mutex_unlock(&search_lock);
+    RET(c, ok, 1);
+}
 
 // ---- INI profile functions (Skyrim.ini & friends) ----------------------------------------------
 static int ini_get(const char *file, const char *sec, const char *key, char *out, size_t n) {
+    if (!file || !sec || !key || !n) return 0;
     char p[1024]; host_path(file, p, sizeof p);
     FILE *f = fopen(p, "r");
     if (trace_files()) fprintf(stderr,"[ini] read %s (%s) section=%s key=%s opened=%d\n",file,p,sec,key,f!=NULL);
@@ -507,7 +662,7 @@ static int ini_get(const char *file, const char *sec, const char *key, char *out
         if (strcasecmp(cur, sec)) continue;
         char *eq = strchr(s, '='); if (!eq) continue;
         *eq = 0; char *k = s, *v = eq + 1;
-        for (char *t = eq - 1; t >= k && (*t == ' ' || *t == '\t'); t--) *t = 0;
+        for (char *t = eq; t > k && (t[-1] == ' ' || t[-1] == '\t'); t--) t[-1] = 0;
         if (strcasecmp(k, key)) continue;
         v[strcspn(v, "\r\n")] = 0;
         while (*v == ' ' || *v == '\t') v++;
@@ -523,6 +678,7 @@ static int ini_get(const char *file, const char *sec, const char *key, char *out
 SHIM(GetPrivateProfileStringA) {
     const char *sec = GSTR(ARG(c, 0)), *key = GSTR(ARG(c, 1)), *def = GSTR(ARG(c, 2));
     uint32_t buf = ARG(c, 3), n = ARG(c, 4); const char *file = GSTR(ARG(c, 5));
+    if (!n || !buf || (uint64_t)buf + n > (1ull << 32)) { RET(c, 0, 6); return; }
     char v[2048];
     if (!sec || !key || !ini_get(file, sec, key, v, sizeof v)) snprintf(v, sizeof v, "%s", def ? def : "");
     uint32_t l = (uint32_t)strlen(v); if (l >= n) l = n - 1;
@@ -536,56 +692,68 @@ SHIM(GetPrivateProfileIntA) {
 }
 // INI write: replace key in its section, or append to the section, or append a new section.
 // A NULL key deletes the section, a NULL value deletes the key (Windows semantics).
-SHIM(WritePrivateProfileStringA) {
-    const char *sec = GSTR(ARG(c, 0)), *key = GSTR(ARG(c, 1)), *val = GSTR(ARG(c, 2)), *file = GSTR(ARG(c, 3));
-    char p[1024]; host_path(file, p, sizeof p);
-    FILE *f = fopen(p, "r");
-    size_t cap = 1 << 16, len = 0; char *out = malloc(cap); out[0] = 0;
-#define APPEND(str) do { size_t l_ = strlen(str); while (len + l_ + 1 > cap) { cap *= 2; out = realloc(out, cap); } memcpy(out + len, str, l_ + 1); len += l_; } while (0)
-    char line[2048], cur[256] = ""; int in_sec = 0, done = 0, seen_sec = 0;
-    while (f && fgets(line, sizeof line, f)) {
-        char *t = line; while (*t == ' ' || *t == '\t') t++;
-        if (*t == '[') {
-            if (in_sec && !done && key && val) { char kv[2300]; snprintf(kv, sizeof kv, "%s=%s\n", key, val); APPEND(kv); done = 1; }
-            char *e = strchr(t, ']'); if (e) { size_t n = (size_t)(e - t - 1); if (n >= sizeof cur) n = sizeof cur - 1; memcpy(cur, t + 1, n); cur[n] = 0; }
-            in_sec = !strcasecmp(cur, sec); if (in_sec) seen_sec = 1;
-            if (in_sec && !key) continue;                       // deleting the section header
-            APPEND(line); continue;
-        }
-        if (in_sec) {
-            if (!key) continue;                                 // deleting the whole section
+static int update_ini(const char *path, const char *sec, const char *key, const char *val) {
+    FILE *in = fopen(path, "r");
+    if (!in && errno != ENOENT) return 0;
+    StagedFile out;
+    if (!stage_open(&out, path)) {
+        int error = errno;
+        if (in) fclose(in);
+        errno = error;
+        return 0;
+    }
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t length;
+    int in_sec = 0, done = 0, newline = 1;
+    while (in && (length = getline(&line, &cap, in)) > 0) {
+        char *t = line;
+        while (*t == ' ' || *t == '\t') t++;
+        char *end = *t == '[' ? strchr(t, ']') : NULL;
+        if (end) {
+            if (in_sec && !done && key && val) {
+                fprintf(out.stream, "%s=%s\n", key, val);
+                done = 1;
+            }
+            size_t n = (size_t)(end - t - 1);
+            in_sec = strlen(sec) == n && !strncasecmp(t + 1, sec, n);
+            if (in_sec && !key) continue;
+        } else if (in_sec) {
+            if (!key) continue;
             char *eq = strchr(t, '=');
             if (eq) {
-                char k[256]; size_t n = (size_t)(eq - t); while (n && (t[n - 1] == ' ' || t[n - 1] == '\t')) n--;
-                if (n >= sizeof k) n = sizeof k - 1;
-                memcpy(k, t, n); k[n] = 0;
-                if (!strcasecmp(k, key)) {
-                    if (val && !done) { char kv[2300]; snprintf(kv, sizeof kv, "%s=%s\n", key, val); APPEND(kv); }
-                    done = 1; continue;
+                while (eq > t && (eq[-1] == ' ' || eq[-1] == '\t')) eq--;
+                size_t n = (size_t)(eq - t);
+                if (strlen(key) == n && !strncasecmp(t, key, n)) {
+                    if (val && !done) fprintf(out.stream, "%s=%s\n", key, val);
+                    done = 1;
+                    continue;
                 }
             }
         }
-        APPEND(line);
+        fwrite(line, 1, (size_t)length, out.stream);
+        newline = line[length - 1] == '\n';
     }
-    if (f) fclose(f);
-    if (key && val && !done) {
-        char kv[2600];
-        if (in_sec) snprintf(kv, sizeof kv, "%s=%s\n", key, val);
-        else snprintf(kv, sizeof kv, "%s[%s]\n%s=%s\n", len && out[len - 1] != '\n' ? "\n" : "", sec, key, val);
-        if (seen_sec && !in_sec) {
-            // section exists but was not the last one: rewrite by inserting after its header
-            char hdr[300]; snprintf(hdr, sizeof hdr, "[%s]", sec);
-            char *h = strcasestr(out, hdr);
-            if (h) { char *nl = strchr(h, '\n'); size_t at = nl ? (size_t)(nl - out) + 1 : len; char ins[2300]; snprintf(ins, sizeof ins, "%s=%s\n", key, val);
-                     size_t il = strlen(ins); while (len + il + 1 > cap) { cap *= 2; out = realloc(out, cap); }
-                     memmove(out + at + il, out + at, len - at + 1); memcpy(out + at, ins, il); len += il; }
-        } else APPEND(kv);
+    free(line);
+    int ok = !in || (feof(in) && !ferror(in));
+    if (in && fclose(in)) ok = 0;
+    if (ok && key && val && !done) {
+        if (!newline) fputc('\n', out.stream);
+        if (!in_sec) fprintf(out.stream, "[%s]\n", sec);
+        fprintf(out.stream, "%s=%s\n", key, val);
     }
-#undef APPEND
-    FILE *w = fopen(p, "w");
-    if (w) { fwrite(out, 1, len, w); fclose(w); }
-    free(out);
-    RET(c, w != NULL, 4);
+    return stage_finish(&out, path, ok, 0);
+}
+SHIM(WritePrivateProfileStringA) {
+    const char *sec = GSTR(ARG(c, 0)), *key = GSTR(ARG(c, 1)), *val = GSTR(ARG(c, 2)), *file = GSTR(ARG(c, 3));
+    if (!sec || !file) { RET(c, 0, 4); return; }   // No cached writes to flush.
+    char p[1024]; host_path(file, p, sizeof p);
+    static pthread_mutex_t ini_lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&ini_lock);
+    int ok = update_ini(p, sec, key, val);
+    if (!ok) SETERR(file_error(errno));
+    pthread_mutex_unlock(&ini_lock);
+    RET(c, ok, 4);
 }
 
 SHIM_TABLE(file_shims,

@@ -23,9 +23,10 @@ uint32_t handle_new(int type, void *object) {
 }
 void *handle_get(uint32_t h, int type) { return (h > 0 && h < 64 && g_types[h] == type) ? g_objs[h] : NULL; }
 int handle_type(uint32_t h) { return (h > 0 && h < 64) ? g_types[h] : 0; }
+void file_close_obj(void *obj);
 void handle_close(uint32_t h) {
     if (h > 0 && h < 64 && g_objs[h]) {
-        if (g_types[h] == H_FILE) { close(*(int *)g_objs[h]); free(g_objs[h]); }
+        if (g_types[h] == H_FILE) file_close_obj(g_objs[h]);
         g_objs[h] = NULL; g_types[h] = 0;
     }
 }
@@ -92,6 +93,14 @@ static void TestArchiveAndSecurity(NSString *fixtureDir) {
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:[fixtureDir stringByAppendingPathComponent:@"evil.txt"]],
           "Traversal wrote outside dest");
 
+    NSURL *badCRC = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"corrupt_crc.zip"]];
+    err = nil;
+    CHECK(![FNVModArchive readEntryNamed:@"Notes.txt" fromArchiveAtURL:badCRC maxBytes:128 error:&err] && err,
+          "CRC mismatch should fail metadata reads");
+    err = nil;
+    CHECK(![FNVModArchive extractArchiveAtURL:badCRC toDirectory:evilDest pathMapper:nil progress:nil error:&err] && err,
+          "CRC mismatch should fail extraction");
+    err = nil;
     // Smart prefix detection on Wrapper/Data/...
     NSURL *wrapZip = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"mod_wrapped.zip"]];
     NSArray<FNVModArchiveEntry *> *entries = [FNVModArchive listEntriesAtURL:wrapZip error:&err];
@@ -131,6 +140,18 @@ static void TestFomodParserAndResolution(NSString *fixtureDir) {
           [pathMap[@"02 dark/textures/ui.dds"] UTF8String]);
     CHECK([pathMap[@"03 patch/textures/bonus.dds"] isEqualToString:@"textures/bonus.dds"], "conditional pattern failed");
     CHECK(pathMap[@"01 light/textures/ui.dds"] == nil, "unselected option leaked into pathMap");
+    CHECK(pathMap[@"00 core/textures/ui.dds"] == nil, "lower priority core file displaced the chosen option");
+    NSURL *out = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"fomod_out"] isDirectory:YES];
+    CHECK([FNVModArchive extractArchiveAtURL:fomodZip toDirectory:out pathMapper:^NSString *(NSString *path) {
+        return pathMap[path.lowercaseString];
+    } progress:nil error:&err], "FOMOD extraction failed");
+    NSString *ui = [NSString stringWithContentsOfURL:[out URLByAppendingPathComponent:@"textures/ui.dds"]
+                                            encoding:NSUTF8StringEncoding error:&err];
+    CHECK([ui isEqualToString:@"DARK"], "archive order overrode FOMOD priority");
+
+    darkOpt.files.firstObject.source = @"../invalid";
+    CHECK(![cfg resolveArchivePathMapForSelectedPlugins:@[darkOpt] entries:entries].count,
+          "unsafe source was interpreted as the archive root");
 }
 
 static void TestModManagerConflictsLoadOrderAndVFS(NSString *fixtureDir) {
@@ -430,6 +451,23 @@ static void TestModManagerConflictsLoadOrderAndVFS(NSString *fixtureDir) {
         (void)i; (void)s; return [p.filename.lowercaseString isEqualToString:@"fiss.esp"];
     }];
     CHECK(fissIdx != NSNotFound && mgr.plugins[fissIdx].enabled, "FISS.esp should be present and enabled after pack install");
+    NSURL *incomplete = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"incomplete.zip"]];
+    __block BOOL rejected = NO;
+    NSUInteger installed = mgr.mods.count;
+    [mgr installSKSEPluginPackFromArchiveAtURL:incomplete completion:^(FNVModEntry *mod, NSError *err) {
+        rejected = !mod && err;
+    }];
+    WaitRunLoopUntil(^BOOL{ return rejected; }, 3.0);
+    CHECK(rejected && mgr.mods.count == installed && mgr.hasLatestSKSEPluginPackInstalled,
+          "Incomplete replacement changed installed plugin pack");
+    rejected = NO;
+    [mgr installSKSEScriptsFromArchiveAtURL:incomplete progress:nil completion:^(FNVModEntry *mod, NSError *err) {
+        rejected = !mod && err;
+    }];
+    WaitRunLoopUntil(^BOOL{ return rejected; }, 3.0);
+    CHECK(rejected && mgr.mods.count == installed && mgr.hasSKSEScriptsInstalled,
+          "Incomplete replacement changed installed scripts");
+
 }
 
 int main(int argc, char **argv) {

@@ -17,6 +17,7 @@
 #endif
 #include "../rt.h"
 #include "host.h"
+#include "input.h"
 int host_run_guest(CPU *c, uint32_t entry);
 
 uint8_t *MEM;
@@ -340,6 +341,9 @@ int fnv_run_game(int argc, char **argv) {
         MEM = NULL;
         return 1;
     }
+    // The overlay may already be ticking. Do not expose a mapping while
+    // failed validation could still unmap it underneath the main thread.
+    input_publish_image(host_image_base, image_size);
     fprintf(stderr, "[host] image @%#x, entry %#x, %d imports (%d shimmed)\n", host_image_base, entry,
             host_import_count, host_shimmed_count());
 

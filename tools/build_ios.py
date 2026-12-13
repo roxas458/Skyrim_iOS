@@ -17,7 +17,9 @@ from native_codecs import validate as validate_codecs
 import hybrid_input
 import skse_hooks
 import build_skse_plugin_pack
+import verify_ipa
 from app_identity import app_identity, validate_build_number
+from ios_object_cache import ObjectCache, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 R = ROOT / 'upstream/recomp'
@@ -25,12 +27,17 @@ H = R / 'host'
 I = ROOT / 'ios'
 def run(cmd):
     subprocess.run(cmd, check=True)
-def digest(path):
-    h = hashlib.sha256()
-    with path.open('rb') as f:
-        for block in iter(lambda: f.read(1<<20), b''):
-            h.update(block)
-    return h.hexdigest()
+
+
+def generated_directory(exe, explicit):
+    if explicit:
+        return explicit
+    if os.environ.get('SKYRIM_GENERATED'):
+        return Path(os.environ['SKYRIM_GENERATED'])
+    if exe and exe.is_file():
+        # quick-install.sh stores each translation by its executable digest.
+        return Path.home() / 'Library/Caches/skyrim-macos' / ('translate-' + digest(exe)[:12]) / 'generated'
+
 
 def check_game_inputs(args):
     """Report independent setup errors together, before starting the compiler."""
@@ -82,12 +89,53 @@ def check_game_inputs(args):
     return errors, codec
 
 
+def bundle_notices(app, codec, catalyst, ffmpeg=None):
+    resources = app / 'Contents/Resources' if catalyst else app
+    notices = resources / 'Licenses'
+    notices.mkdir(parents=True, exist_ok=True)
+    if codec:
+        shutil.copytree(codec / 'licenses', notices, dirs_exist_ok=True)
+    if ffmpeg:
+        for name in ('ffmpeg-COPYING.LGPLv2.1', 'ffmpeg-LICENSE.md', 'ffmpeg-source.txt'):
+            notice = ffmpeg / 'licenses' / name
+            if notice.is_file():
+                shutil.copyfile(notice, notices / name)
+    shutil.copyfile(ROOT / 'upstream/LICENSE', notices / 'host-MIT.txt')
+
+
+def publish_catalyst(staged, output):
+    # Sign and verify in the build directory before touching an installed copy.
+    run(['codesign', '--force', '--sign', '-', '--deep', str(staged)])
+    run(['codesign', '--verify', '--strict', '--deep', str(staged)])
+    previous = staged.parent / 'previous.app'
+    if output.exists():
+        os.replace(output, previous)
+    try:
+        os.replace(staged, output)
+    except OSError:
+        if previous.exists():
+            os.replace(previous, output)
+        raise
+
+
+def publish_ipa(staged, output, target, receipt):
+    """Leave a previous working package in place if its replacement fails validation."""
+    result = verify_ipa.verify(staged, target)
+    if receipt and receipt.resolve() == output.resolve():
+        raise ValueError('Receipt cannot overwrite the IPA')
+    os.replace(staged, output)
+    if receipt:
+        result['ipa'] = str(output.resolve())
+        verify_ipa.write_receipt(receipt, result)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('target', choices=['probe','game','host-check'])
     p.add_argument('--check-only',action='store_true',help='validate game inputs without compiling or requiring Xcode')
-    p.add_argument('--generated', type=Path, help='full-game emit.py output')
+    p.add_argument('--generated', type=Path, help='emit.py output (defaults to SKYRIM_GENERATED or the executable-specific Mac cache)')
     p.add_argument('--exe', type=Path, help='exact executable used to generate these units')
+    p.add_argument('--receipt', type=Path, help='write the iPhoneOS IPA inspection result as JSON')
     p.add_argument('--out', type=Path, default=Path('build'))
     p.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 6))
     p.add_argument('--cache',type=Path,help='private verified object cache; compiler, SDK, flags, headers and content keyed')
@@ -126,9 +174,14 @@ def main():
     matched_skse=set()
     probe = args.target == 'probe'
     host_check = args.target == 'host-check'
+    if args.receipt and (args.catalyst or host_check):
+        p.error('--receipt requires an iPhoneOS IPA target')
     if args.check_only and args.target != 'game':
         p.error('--check-only requires the game target')
     if args.target == 'game':
+        args.generated = generated_directory(args.exe, args.generated)
+        if args.generated:
+            print(f'Translation directory: {args.generated}', flush=True)
         errors, codec = check_game_inputs(args)
     else:
         errors = []
@@ -158,20 +211,12 @@ def main():
     host_sdk = 'macosx' if args.catalyst else 'iphoneos'
     sdk = subprocess.check_output(['xcrun','--sdk',host_sdk,'--show-sdk-path'],text=True).strip()
     cc = subprocess.check_output(['xcrun','--sdk',host_sdk,'--find','clang'],text=True).strip()
-    # The cache key used to include every header under upstream/recomp and ios/, so editing any
-    # one of them rebuilt all 435 translation units -- a one-line change to a touch control cost
-    # seventeen minutes. What a unit actually depends on is what clang writes to a .d file, so
-    # that is what is recorded instead; see cache_lookup below.
-    config=hashlib.sha256(subprocess.check_output([cc,'--version'])+sdk.encode()).digest()
-    if args.cache:
-        args.cache.mkdir(parents=True,exist_ok=True)
-        # The old scheme's objects are keyed differently and can never be hit again; its
-        # manifest is how we recognise one and clear it out rather than leaving gigabytes of
-        # unreachable .o files behind.
-        if (args.cache/'manifest.json').exists():
-            for stale in args.cache.glob('*.o'):stale.unlink(missing_ok=True)
-            (args.cache/'manifest.json').unlink(missing_ok=True)
-            print('object cache: cleared, the key has changed',flush=True)
+    # A new SDK can replace a previous one at the same path. -MMD tracks all
+    # non-system dependencies, and the SDK build identifies system headers.
+    cache = ObjectCache(args.cache) if args.cache else None
+    if cache:
+        sdk_build = subprocess.check_output(['xcrun', '--sdk', host_sdk, '--show-sdk-build-version'])
+        config = hashlib.sha256(subprocess.check_output([cc, '--version']) + sdk_build).digest()
     identity = app_identity(args.target)
     name = identity['name']
     sources = [I/'FNVApp.m',I/'FNVGameplayTouchView.m',I/'FNVPad.c',I/'FNVDisplay.c',H/'d3d9_metal.m']
@@ -182,6 +227,9 @@ def main():
     else:
         sources += [I/f for f in (
             'FNVLauncherViewController.m',
+            'FNVLauncherInfoViewController.m',
+            'FNVSaveManagerViewController.m',
+            'FNVSaveStore.c',
             'FNVShaderPrewarm.m',
             'mods/FNVModArchive.m',
             'mods/FNVFomodParser.m',
@@ -225,64 +273,6 @@ def main():
             app=tmp/'Payload'/(name+'.app'); bindir=app; plist=app/'Info.plist'
             app.mkdir(parents=True)
             base=[cc,'-target','arm64-apple-ios18.0','-isysroot',sdk]
-        # Everything the build itself owns. Headers outside these -- the SDK, the toolchain --
-        # are pinned by the compiler version and SDK path in `config`, exactly as they were
-        # before, and are left out so a unit is not re-hashed against thousands of them.
-        dep_roots=[d.resolve() for d in [ROOT,args.generated,codec,ffmpeg] if d]
-        hashes={}
-        def filehash(path):
-            if path not in hashes:
-                try:hashes[path]=digest(Path(path))
-                except OSError:hashes[path]=''      # gone: never matches, so never a false hit
-            return hashes[path]
-        def read_deps(depfile, compiled_source):
-            # A make rule: "out.o: a.c b.h \<newline> c.h", spaces in paths escaped.
-            text=depfile.read_text().replace('\\\n',' ')
-            _,_,rest=text.partition(':')
-            found=set()
-            for token in rest.replace('\\ ','\0').split():
-                path=Path(token.replace('\0',' ')).resolve()
-                # Source content is already part of the cache key. Instrumented
-                # temporary source files vanish after every build.
-                if path == compiled_source.resolve(): continue
-                if any(root==path or root in path.parents for root in dep_roots):found.add(str(path))
-            return sorted(found)
-        def cache_lookup(key):
-            record=args.cache/(key+'.json')
-            if not record.exists():return None
-            try:entries=json.loads(record.read_text())['entries']
-            except Exception:return None
-            for entry in entries:
-                if all(filehash(path)==want for path,want in entry['deps'].items()):
-                    obj=args.cache/entry['object']
-                    # The object is verified, not just assumed present: a cache that lies is
-                    # worse than one that misses, and a truncated .o fails at link time with
-                    # nothing pointing back to here.
-                    if obj.exists() and digest(obj)==entry['osha']:return str(obj)
-            return None
-        def cache_store(key,depfile,built,compiled_source):
-            deps={path:filehash(path) for path in read_deps(depfile,compiled_source)}
-            stamp=hashlib.sha256((key+''.join(f'{p}:{h}' for p,h in sorted(deps.items()))).encode()).hexdigest()
-            obj=args.cache/(stamp+'.o')
-            os.replace(built,obj)
-            entry={'deps':deps,'object':obj.name,'osha':digest(obj)}
-            record=args.cache/(key+'.json')
-            entries=[]
-            if record.exists():
-                try:entries=[e for e in json.loads(record.read_text())['entries'] if e['object']!=obj.name]
-                except Exception:entries=[]
-            # A handful of header states per unit, so flipping between two branches stays warm
-            # without the cache growing without bound.
-            # Write atomically on the cache filesystem, so an interrupted build
-            # cannot leave a partial JSON record or expose it to another reader.
-            with tempfile.NamedTemporaryFile(mode='w', dir=args.cache, delete=False) as handle:
-                pending=Path(handle.name)
-                json.dump({'entries':[entry]+entries[:5]}, handle)
-            try:
-                os.replace(pending, record)
-            finally:
-                pending.unlink(missing_ok=True)
-            return str(obj)
 
         def compile_one(item):
             idx,source=item
@@ -307,14 +297,15 @@ def main():
             for d in args.define: flags.append('-D'+d)
             if probe: flags.append('-DFNV_PROBE')
             elif args.call_trace: flags.append('-DRT_CALLTRACE')
-            key=hashlib.sha256(config+json.dumps(base+flags).encode()+str(source.resolve()).encode()+content).hexdigest()
-            if args.cache:
-                hit=cache_lookup(key)
+            if cache:
+                inputs = json.dumps([base, flags, str(source.absolute())]).encode()
+                key = hashlib.sha256(config + inputs + content).hexdigest()
+                hit = cache.lookup(key)
                 if hit:return hit,True
             depfile=tmp/f'{idx}.d'
-            run(base + flags + (['-MD','-MF',str(depfile)] if args.cache else []) +
+            run(base + flags + (['-MMD','-MT','object','-MF',str(depfile)] if cache else []) +
                 ['-c',str(compiled_source),'-o',str(out)])
-            if args.cache:return cache_store(key,depfile,out,compiled_source),False
+            if cache:return cache.store(key,depfile,out,compiled_source),False
             return str(out),False
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
             compiled=list(pool.map(compile_one, enumerate(sources)))
@@ -365,7 +356,7 @@ def main():
                 partial=tmp/'assetcatalog_generated_info.plist'
                 run(['xcrun','actool','--compile',str(app),'--platform','iphoneos','--minimum-deployment-target','18.0','--target-device','iphone','--target-device','ipad','--app-icon','AppIcon','--output-partial-info-plist',str(partial),str(xcassets)])
                 icon_info=plistlib.loads(partial.read_bytes())
-        if codec:shutil.copytree(codec/'licenses',app/'Licenses')
+        bundle_notices(app, codec, args.catalyst, ffmpeg)
         info=dict(CFBundleDevelopmentRegion='en',CFBundleExecutable=name,CFBundleName=name,CFBundleDisplayName=name,
                   CFBundleIdentifier=identity['bundle_id'],CFBundlePackageType='APPL',CFBundleVersion=build_number,
                   CFBundleShortVersionString=identity['bundle_version'],FNVDevelopmentVersion=identity['version'],CFBundleInfoDictionaryVersion='6.0',MinimumOSVersion='18.0',
@@ -399,15 +390,16 @@ def main():
         plist.write_bytes(plistlib.dumps(info))
         if args.catalyst:
             out_app=args.out/(name+'.app')
-            shutil.rmtree(out_app,ignore_errors=True)
-            shutil.copytree(app,out_app,symlinks=True)
-            subprocess.run(['codesign','--force','--sign','-','--deep',str(out_app)],check=False)
+            publish_catalyst(app, out_app)
             print(out_app.resolve())
             return
         ipa=args.out/(name+'.ipa')
         with zipfile.ZipFile(tmp/ipa.name,'w',zipfile.ZIP_DEFLATED) as z:
             for f in app.rglob('*'):
                 if f.is_file():z.write(f,f.relative_to(tmp))
-        os.replace(tmp/ipa.name,ipa)
+        try:
+            publish_ipa(tmp / ipa.name, ipa, args.target, args.receipt)
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
+            p.exit(1, f'IPA verification or publication failed: {error}\n')
         print(ipa.resolve())
 if __name__=='__main__': main()

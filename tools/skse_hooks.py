@@ -14,40 +14,57 @@ REQUIRED_HOOKS = frozenset({
 
 def _pe_sections(exe_path):
     data = Path(exe_path).read_bytes()
+    if len(data) < 64 or data[:2] != b'MZ':
+        raise ValueError('expected a 32-bit Windows executable')
     pe = struct.unpack_from('<I', data, 0x3C)[0]
+    if pe < 64 or pe + 24 > len(data) or data[pe:pe+4] != b'PE\0\0':
+        raise ValueError('invalid PE header')
+    machine = struct.unpack_from('<H', data, pe + 4)[0]
     count = struct.unpack_from('<H', data, pe + 6)[0]
     optional = struct.unpack_from('<H', data, pe + 20)[0]
+    sec_off = pe + 24 + optional
+    if not count or optional < 32 or sec_off + 40 * count > len(data):
+        raise ValueError('invalid PE section table')
+    if machine != 0x14c or struct.unpack_from('<H', data, pe + 24)[0] != 0x10b:
+        raise ValueError('expected a 32-bit x86 PE image')
     base = struct.unpack_from('<I', data, pe + 24 + 28)[0]
     sections = []
-    sec_off = pe + 24 + optional
+    has_bind = False
     for i in range(count):
-        vsize, rva, rsize, raw = struct.unpack_from('<IIII', data, sec_off + 40 * i + 8)
+        offset = sec_off + 40 * i
+        if data[offset:offset+8].rstrip(b'\0') == b'.bind':
+            has_bind = True
+        vsize, rva, rsize, raw = struct.unpack_from('<IIII', data, offset + 8)
+        if rsize and raw + rsize > len(data):
+            raise ValueError('truncated PE section')
         sections.append((base + rva, min(vsize, rsize) if vsize else rsize, raw))
-    return data, sections
+    return data, sections, has_bind
 
 
-def _va_offset(sections, va):
+def _va_offset(sections, va, length=1):
     for start, span, raw in sections:
-        if start <= va < start + span:
+        if start <= va and va + length <= start + span:
             return raw + (va - start)
     return None
 
 
 def verify_exe(exe_path):
     """Confirm the expected x86 hook sites and singletons in TESV.exe 1.9.32.0.8."""
-    data, sections = _pe_sections(exe_path)
+    data, sections, has_bind = _pe_sections(exe_path)
+    hint = (' (the image contains .bind and is unsuitable as a direct build input)'
+            if has_bind else '')
     call_sites = [
         (0x008F99E7, 0x008F0630, 'register_papyrus'),
         (0x00A60F16, 0x00926020, 'scaleform_load_movie'),
         (0x00A61341, 0x00A64F50, 'scaleform_translator'),
     ]
     for site, callee, name in call_sites:
-        pos = _va_offset(sections, site)
+        pos = _va_offset(sections, site, 5)
         if pos is None or data[pos] != 0xE8:
-            raise ValueError(f'SKSE hook {name}: missing x86 CALL opcode at {site:#x}')
+            raise ValueError(f'SKSE hook {name}: missing complete x86 CALL at {site:#x}{hint}')
         rel = struct.unpack_from('<i', data, pos + 1)[0]
         if site + 5 + rel != callee:
-            raise ValueError(f'SKSE hook {name}: CALL target mismatch at {site:#x}')
+            raise ValueError(f'SKSE hook {name}: CALL target mismatch at {site:#x}{hint}')
     ui_pos = _va_offset(sections, 0x00431B00)
     if ui_pos is None:
         raise ValueError('SKSE hook ui_message: entry 0x00431b00 outside executable sections')

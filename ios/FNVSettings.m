@@ -54,6 +54,7 @@ static CGFloat DefaultControlScale(void) {
     _upscaler = [self integer:KEY("upscaler") fallback:1 from:ud] ? 1 : 0;
     NSInteger aa = [self integer:KEY("antiAliasing") fallback:0 from:ud];
     _antiAliasing = (aa >= 0 && aa <= 2) ? aa : 0;
+    _fpsLimit = [self integer:KEY("fpsLimit") fallback:60 from:ud] == 30 ? 30 : 60;
     _controlScale = Clamp([self real:KEY("controlScale") fallback:DefaultControlScale() from:ud],
                           FNVSettings.controlScaleMin, FNVSettings.controlScaleMax);
     _controlOpacity = Clamp([self real:KEY("controlOpacity") fallback:1.0 from:ud],
@@ -107,7 +108,16 @@ static CGFloat DefaultControlScale(void) {
 - (NSInteger)launchRenderScalePct { return _launchRenderScalePct; }
 - (BOOL)renderScaleNeedsRestart { return _renderScalePct != _launchRenderScalePct; }
 
-- (void)applyGraphics { fnv_graphics_configure((int)_upscaler, (int)_antiAliasing); }
+- (void)applyGraphics {
+    fnv_graphics_set_live((int)_upscaler, (int)_antiAliasing, (unsigned)_fpsLimit);
+}
+
+- (void)setFpsLimit:(NSInteger)limit {
+    if ((limit != 30 && limit != 60) || limit == _fpsLimit) return;
+    _fpsLimit = limit;
+    [self applyGraphics];
+    [self changedKey:KEY("fpsLimit") value:@(limit)];
+}
 
 - (void)setUpscaler:(NSInteger)u {
     u = u ? 1 : 0;
@@ -185,10 +195,11 @@ static CGFloat DefaultControlScale(void) {
     self.movementRadius = 62.0; self.controlsVisibility = FNVControlsAutomatic;
 }
 - (void)resetGraphicsSettings {
-    self.renderScalePct = 65; self.upscaler = 1; self.antiAliasing = 0;
+    self.renderScalePct = 65;
+    [self resetLiveRenderingSettings];
 }
 - (void)resetLiveRenderingSettings {
-    self.upscaler = 1; self.antiAliasing = 0;
+    self.upscaler = 1; self.antiAliasing = 0; self.fpsLimit = 60;
 }
 
 // Same rounding as fnv_display_configure_scaled, which cannot be called to ask: it mutates the
@@ -240,7 +251,7 @@ void FNVSettingsConfigureDisplay(CGSize native, NSString *prefsPath, NSString *p
     FNVSettings *s = FNVSettings.shared;
     fnv_display_configure_scaled((unsigned)native.width, (unsigned)native.height,
                                  (unsigned)s.renderScalePct);
-    fnv_graphics_configure((int)s.upscaler, (int)s.antiAliasing);
+    [s applyGraphics];
     [s markLaunchedWith:s.renderScalePct];
 
     // The game's graphics come first, before anything else is written to the file, so that when a
@@ -290,7 +301,7 @@ void FNVSettingsPrepareLauncher(CGSize native, NSString *prefsPath, NSString *pr
     FNVSettings *s = FNVSettings.shared;
     fnv_display_configure_scaled((unsigned)native.width, (unsigned)native.height,
                                  (unsigned)s.renderScalePct);
-    fnv_graphics_configure((int)s.upscaler, (int)s.antiAliasing);
+    [s applyGraphics];
     [s markLaunchedWith:s.renderScalePct];
 
     FNVGameGraphics *g = [[FNVGameGraphics alloc] initWithPrefsPath:prefsPath presetDirectory:presetDirectory];

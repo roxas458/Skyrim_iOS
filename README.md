@@ -8,15 +8,19 @@ Skyrim_iOS builds on Arefaris's original iOS port rather than starting from scra
 
 **Skyrim_iOS is based on the source code of [Arefaris/skyrim-ios (SKYgame)](https://github.com/Arefaris/skyrim-ios).** The original implementation, commit history, third-party credits and applicable license notices are preserved. This project is unofficial and is not affiliated with Bethesda or Valve.
 
-**Development status: 0.4.0.1 — Launcher Visual Foundation.** The ready screen uses a right-aligned scrollable text menu, silver typography, a brighter landscape with a right-side scrim, an edition/version label and a project support action. Original installation, Steam, cache preparation, settings and mod flows remain in place. Completed digital taps that fall between game polls are buffered for at most 100 ms and delivered once. Cancelled touches and context resets discard stale input. Small HUD targets gain a limited hit margin, labels have improved contrast, and symbols are reused across layout passes. Native iPhone touch feedback has four persisted levels, context transitions release obsolete inputs, and newly visible controls fade in while respecting Reduce Motion. Dialogue uses a Reply label; Favorites is recognized as an explicit menu request. Individual opacity, Mobile/Tablet/Exploration gameplay presets, validated JSON exchange and overlap warnings are available through the existing editor. The default swipe camera converts finger velocity to native analog look, settles when motion stops, and retains the legacy stick mode as an option. A persisted radial movement dead zone and input reset regressions are included. The HUD uses compact native symbols and captions, a thumb-oriented iPhone layout, a separate drawn-state interaction action, Favorites, sprint in exploration, and touch ownership fixes. Existing layout profiles, settings and menu input bindings are retained. Runtime dispatch initialization is synchronized, Win32 handle allocation skips occupied prefixes, and file objects retain save paths only when necessary. On physical iOS devices, the presentation target adapts from 60 to 30 FPS under serious thermal pressure or Low Power Mode, with a delayed recovery. Headless software pacing no longer busy-spins. Set `FNV_DISABLE_THERMAL_PACING=1` in the environment for controlled fixed-target comparisons; `FNV_NOVSYNC` preserves the existing diagnostic bypass. iOS upload ring capacity now adapts to physical RAM, temporary texture memory retention is bounded, and streaming geometry releases obsolete static copies. Upload overflow now uses separate buffers instead of overwriting encoded geometry, full depth/stencil keys prevent hash aliasing, and repeated blits reuse sampler objects. Critical-section lookups now use a per-thread cache, and shader prewarming has a dedicated queue lock and a conservative thermal-aware launch worker limit. The renderer now canonicalizes sampler state and bounds its retained sampler cache. Normal game builds omit per-function trace writes; diagnostics can be enabled explicitly. Object-cache handling is improved. Device benchmarks remain pending. Performance and control improvements remain development goals. Existing features and benchmark results are inherited from upstream.
+**Development build based on 0.4.0.1.** Xcode host, diagnostic IPA and Catalyst checks passed on Apple Silicon. Physical device testing is pending. Screenshots and performance figures below come from upstream. There are no new iPhone 13 measurements yet.
 
-[Аудит версии 0.4.0.1 и план испытаний на iPhone 13](docs/IOS-AUDIT-0.4.0.1-RU.md) · [Portable checks](docs/portable-ci.md)
+The ready menu opens **Play**, **Settings**, **Game Files**, **Save Manager**, **Mod Manager**, **Performance**, **Support** and **About**. Game Files can recheck the executable and inspect standard ESM and BSA headers. Performance stores a 30 or 60 FPS ceiling. Low Power Mode and serious heat can lower the effective target. Render scale changes take effect on launch.
+
+**Protect your saves before updating.** Use Save Manager to export an LE save and its matching companion files to a location outside the app. Restore creates a separate copy. The automatic launch backup rotates on a subsequent Play, and a Cloud download keeps the previous local version of the affected slot. Manual backups stay in the app container until exported. Deleting the app can remove all local copies.
+
+[Installation and updates](docs/INSTALL.md) · [Сводка изменений, результаты тестов и проверка на iPhone 13](docs/IOS-STABILITY-RU.md) · [Предыдущий аудит](docs/IOS-AUDIT-0.4.0.1-RU.md) · [Portable checks](docs/portable-ci.md)
 
 ## Technical overview
 
 A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit DirectX 9 "Oldrim", build `1.9.32.0.8`, Steam AppID `72850`), built by **static recompilation**: the game's x86 machine code is translated to C ahead of time and compiled directly into the app, so nothing is emulated or JIT-compiled at runtime. Direct3D 9 translates straight to **Metal** — no Wine, no DXVK, no MoltenVK, one layer.
 
-**Bring your own game:** this repository and `Skyrim_iOS.ipa` contain no copyrighted game assets (`Data/`, `.bsa`, `.esm`, textures, audio) or saves.
+**Bring your own game.** The IPA needs your original installation, including the matching executable and `Data/`. It contains native code generated from your executable. Keep the IPA, translation and any private build inputs out of public releases and source control.
 
 ---
 
@@ -45,18 +49,18 @@ A native `arm64` iOS and iPadOS port of **The Elder Scrolls V: Skyrim** (32-bit 
   - At first launch, **Optimizing Shaders** extracts all unique DX9 shaders (`6,659` unique shaders across `Skyrim - Shaders.bsa`) and compiles them in parallel into Metal's system source cache (with a progress bar and **Skip for Now** button).
   - Pipelines are built synchronously on first sight (eliminating missing/popping geometry) and persisted across sessions into write-once **sharded `MTLBinaryArchive` files** (`UserDocuments/pipelines_cache/*.metallib`) when the app enters the background.
 - **MetalFX Spatial Upscaling & Full Graphics Settings:**
-  - Built-in **Graphics Settings** screen in both the launcher and in-game pause overlay: render scale slider, **MetalFX** spatial upscaler or native scaling, anti-aliasing (`Off`, `FXAA`, `SMAA`), camera sensitivity, and direct `SkyrimPrefs.ini` controls (`Low`–`Very High` presets, texture detail, shadow resolution, shadow distance, anisotropic filtering, object/grass draw distances) — exposing settings Skyrim does not have an in-game menu for.
+  - Built-in **Graphics Settings** screen in both the launcher and in-game pause overlay: render scale slider, **MetalFX** spatial upscaler or native scaling, anti-aliasing (`Off`, `FXAA`, `SMAA`), camera sensitivity, and direct `SkyrimPrefs.ini` controls (`Low`, `Medium`, `High`, `Ultra` and `Custom` settings, texture detail, shadow resolution, shadow distance, anisotropic filtering, object/grass draw distances) — exposing settings Skyrim does not have an in-game menu for.
 - **Customizable Touch Controls & Automatic Context Switching:**
   - Floating analog movement stick whose stick origin and touch activation zone can be moved **independently** in the layout editor.
   - Drag, resize, and hide any control with separate saved layouts for **gameplay** and **menus/journal**.
   - Automatic game-state detection switches instantly between gameplay, menus, journal, dialogue, lockpicking/loading screens, and native iOS text entry (character naming / console).
   - Ships per-device default control profiles (`ios/FNVLayoutProfiles.m`).
 - **Steam Cloud Save Sync with Conflict Protection:**
-  - Passwordless **Steam QR sign-in** backed by the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) — saves survive deleting or reinstalling the IPA.
+  - The iOS Keychain stores the Steam session token. Steam Cloud syncs `.ess` files only. Keep matching `.skse` and `.skse_plugins.json` files with your exported save.
   - Configurable sync cap (autosaves/quicksaves + latest `3`, `5`, `10`, or `All` manual `.ess` saves) so tens of gigabytes of PC saves do not fill mobile storage.
   - **3-way conflict detection** against the last synced SHA-1 baseline: if saves differ on both the device and Steam Cloud, the launcher prompts **Keep Device Saves (Upload)**, **Use Steam Cloud Saves (Download)**, or **Don't Sync** before overwriting anything.
 - **Low-Level Runtime Optimizations:**
-  - Native ARM64 atomic intrinsics for `11,011` interlocked guest sites (`tools/translate/emit.py`, `rt.h`), lowered SSE ops (`sqrtps`, `psllw`, `packssdw`) so no function traps on iOS, lazy guest heap page allocation (~700 MB lower footprint), hardware `AVFoundation` video/audio decoding, and per-frame CPU/GPU/thermal diagnostics.
+  - Native ARM64 atomic intrinsics for `11,011` interlocked guest sites (`tools/translate/emit.py`, `rt.h`), lowered SSE ops (`sqrtps`, `psllw`, `packssdw`), lazy guest heap page allocation (~700 MB lower footprint), hardware `AVFoundation` video/audio decoding, and per-frame CPU/GPU/thermal diagnostics.
 
 ---
 
@@ -112,7 +116,7 @@ Reported by Arefaris from tests on the original project's **iPad (`iPad15,7`, A1
    - **QR Code** *(great for iPad)*: scan the QR code using the **Steam Mobile App** on your phone.
    - Both methods authenticate directly over HTTPS/WSS (`api.steampowered.com` / Valve CM WebSockets), and only the resulting session refresh token is stored in the **device-only iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`, excluded from backups) — and only after verifying your account owns Skyrim (2011, AppID `72850`).
 2. Once license ownership (`72850`) is verified, **Skyrim_iOS** downloads the official depots straight from Steam's CDN servers, verifies chunk SHA-1 hashes, and unpacks `TESV.exe`. Downloads support pause/resume via checkpoints if interrupted.
-3. *(Optional)* Signing in also enables **Steam Cloud Save Sync** in **Graphics Settings → Steam Cloud** (configure how many recent saves to sync: `3`, `5`, `10`, or `All`).
+3. *(Optional)* Signing in also enables **Steam Cloud Save Sync** in **Settings → Steam Cloud** (configure how many recent saves to sync: `3`, `5`, `10`, or `All`).
 
 ### Step 3: One-Time First-Launch Optimization
 When game files are ready, the launcher runs one-time on-device optimization (you can tap **Skip for Now** at any time, though performance will be smoother if allowed to finish):
@@ -125,7 +129,7 @@ Once finished, tap **Play** to launch Skyrim.
 
 ## Building from Source
 
-Requires an **Apple Silicon Mac** with **Xcode** (iOS SDK) and your own copy of **Skyrim (2011) `TESV.exe`**.
+Choose a local **Apple Silicon Mac** with **Xcode** (iOS SDK) or a [manual private Codemagic build](docs/CODEMAGIC.md). Both game builds require your own compatible **Skyrim (2011) `TESV.exe`** and its translation. The steps below cover a local Mac.
 
 Use the exact compatible executable for the generated sources. The local translation cache is keyed by the first 12 hex digits of its SHA-256. If using the existing Mac installer to produce the cache, use a **working copy** of your files. The installer moves the game into the Mac application bundle and normally deletes its build cache. Its `--keep-cache` option preserves the translation (see [Mac build notes](docs/MACOS-PORT.md)). For an existing translation, point `SKYRIM_GENERATED` at the directory containing `table.c`, `stubs.c` and `tu_*.c`, and `SKYRIM_EXE` at the matching executable. Keep those inputs private.
 
@@ -133,11 +137,12 @@ Use the exact compatible executable for the generated sources. The local transla
 # Use the verified public codec archive, or build from source with
 # python3 tools/build_codecs.py ios --out deps/codecs-ios
 python3 tools/fetch_codecs.py ios --out deps/codecs-ios/prefix
+bash scripts/build-ffmpeg-ios.sh                    # xWMA support, run once in a clean checkout
 scripts/build-ios.sh --check-only                   # validate local inputs without invoking Xcode
 scripts/build-ios.sh                                # build and verify unsigned build/Skyrim_iOS.ipa
 ```
 
-The check inspects the pinned Ogg/Vorbis files and required SKSE sites. Custom translation paths still require independent confirmation of their provenance. A complete FFmpeg prefix at `deps/ffmpeg-ios` enables xWMA voices and music. Without it, the tool warns about missing audio. The build writes `build/game-validation.json` after package verification. Installing on a device requires signing. Neither a probe nor a successful package inspection establishes game startup.
+The check inspects the pinned Ogg/Vorbis files, PE32 section bounds and required SKSE sites. A matching version string alone cannot establish compatibility. If the check reports an incompatible image, confirm that you selected the exact private input used to produce the translation before building. Custom translation paths still require independent confirmation of their provenance. A complete FFmpeg prefix at `deps/ffmpeg-ios` enables xWMA voices and music. Without it, the tool warns about missing audio. The build writes `build/game-validation.json` after package verification. Installing on a device requires signing. Neither a probe nor a successful package inspection establishes game startup.
 
 For Mac Catalyst with its own prerequisites, use `scripts/build-mac.sh` and `scripts/run-mac.sh`. Set `SKYRIM_GENERATED` explicitly when using a non-default cache path.
 
@@ -146,7 +151,7 @@ For Mac Catalyst with its own prerequisites, use `scripts/build-mac.sh` and `scr
 ## Touch Controls & Settings
 
 - **Movement & Camera:** Left-side floating analog stick; right-half drag looks around; contextual main button adapts to gameplay and prompts.
-- **Customization:** Open **Settings → Edit Layout** (available in the launcher and over any in-game menu) to drag, resize, reset, or hide buttons. Gameplay and Menu/Journal layouts are edited independently, and the **movement stick** and **stick activation zone** can be positioned separately.
+- **Customization:** Open **Settings → Edit Layout** from the in-game overlay to drag, resize, reset, or hide buttons. Gameplay and Menu/Journal layouts are edited independently, and the **movement stick** and **stick activation zone** can be positioned separately.
 - **Documentation:** [`docs/TOUCH-CONTROLS.md`](docs/TOUCH-CONTROLS.md), [`docs/TOUCH-SETTINGS.md`](docs/TOUCH-SETTINGS.md), [`docs/TOUCH-DESIGN.md`](docs/TOUCH-DESIGN.md).
 
 ---

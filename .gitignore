@@ -24,8 +24,25 @@ symbols/skyrim/metadata.json
 *.esp
 *.ess
 *.bik
+TESV.exe.*
+fnv-game-inputs*.zip
+generated/
+*.jsonl.userops.json
+*.jsonl.regs.json
+all.jsonl
+codemagic-input*.txt
+local-key.json
+input.bin
+*.skse
+*.skse_plugins.json
+UserDocuments/
+fnv.log
+fnv.env
 Data/
 GameData/
+
+__pycache__/
+*.py[cod]
 
 .DS_Store
 

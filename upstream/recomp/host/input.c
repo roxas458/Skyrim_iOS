@@ -9,33 +9,66 @@
 #include "load_screen.h"
 #include <stdint.h>
 
-// --- debug: snapshot the guest's .data section -------------------------------------------------
-// Used to locate game-state flags (such as "a menu is open") by diffing two snapshots taken in
-// different states. Reads the loaded PE's section table to find .data rather than hard-coding it.
 extern uint8_t *MEM;
-extern uint32_t host_image_base;
+// Capture the loader's verified bounds, not mutable header fields. Until the
+// release store, readers must not touch MEM: the host may still reject it.
+static uint64_t image_bounds;
+void input_publish_image(uint32_t base, uint32_t size) {
+    uint64_t bounds = ((uint64_t)base << 32) | size;
+    if (!base || !size || (uint64_t)base + size > 0x40000000ull) bounds = 0;
+    __atomic_store_n(&image_bounds, bounds, __ATOMIC_RELEASE);
+}
 
+typedef struct { const uint8_t *bytes; uint32_t base, size; } InputImage;
+static InputImage current_image(void) {
+    uint64_t bounds = __atomic_load_n(&image_bounds, __ATOMIC_ACQUIRE);
+    if (!bounds || !MEM) return (InputImage){0};
+    uint32_t base = (uint32_t)(bounds >> 32);
+    return (InputImage){ MEM + base, base, (uint32_t)bounds };
+}
+static const uint8_t *image_bytes(InputImage image, uint32_t offset, uint32_t count) {
+    if (!image.bytes || offset > image.size || count > image.size - offset) return NULL;
+    return image.bytes + offset;
+}
+static int read_flag(uint32_t va, void *result, uint32_t count) {
+    if (va < 0x400000u) return 0;
+    const uint8_t *src = image_bytes(current_image(), va - 0x400000u, count);
+    if (!src) return 0;
+    memcpy(result, src, count);
+    return 1;
+}
+
+// --- debug: snapshot the guest's .data section -------------------------------------------------
+// Reads the loaded PE's section table to find .data rather than hard-coding it.
 static void guest_data_dump(int tag) {
-    if (!MEM || !host_image_base) return;
-    const uint8_t *img = MEM + host_image_base;
+    InputImage image = current_image();
+    const uint8_t *img = image_bytes(image, 0, 64);
+    if (!img) return;
     uint32_t pe; memcpy(&pe, img + 0x3c, 4);
+    if (!image_bytes(image, pe, 24)) return;
     uint16_t nsec, optsz;
     memcpy(&nsec, img + pe + 6, 2);
     memcpy(&optsz, img + pe + 20, 2);
-    const uint8_t *sec = img + pe + 24 + optsz;
+    const uint8_t *sec = image_bytes(image, pe + 24 + optsz, 40u * nsec);
+    if (!sec) return;
     for (int i = 0; i < nsec; i++, sec += 40) {
         if (memcmp(sec, ".data", 5) != 0) continue;
         uint32_t vsz, rva;
         memcpy(&vsz, sec + 8, 4);
         memcpy(&rva, sec + 12, 4);
+        const uint8_t *data = image_bytes(image, rva, vsz);
+        if (!data) return;
         const char *dir = getenv("FNV_DUMP_DIR");
         char path[1024];
         snprintf(path, sizeof path, "%s/mem_%d.bin", dir && *dir ? dir : ".", tag);
         FILE *f = fopen(path, "wb");
         if (!f) { fprintf(stderr, "[memdump] cannot write %s\n", path); return; }
-        fwrite(MEM + host_image_base + rva, 1, vsz, f);
-        fclose(f);
-        fprintf(stderr, "[memdump] %s base=%#x rva=%#x size=%u\n", path, host_image_base, rva, vsz);
+        size_t written = fwrite(data, 1, vsz, f);
+        if (fclose(f) != 0 || written != vsz) {
+            fprintf(stderr, "[memdump] incomplete write to %s\n", path);
+            return;
+        }
+        fprintf(stderr, "[memdump] %s base=%#x rva=%#x size=%u\n", path, image.base, rva, vsz);
         return;
     }
     fprintf(stderr, "[memdump] no .data section found\n");
@@ -79,6 +112,30 @@ static const struct { uint8_t vk; char ch; } dikmap[256] = {
     [0x43] = {0x78, 0}, [0x44] = {0x79, 0}, [0x57] = {0x7A, 0}, [0x58] = {0x7B, 0}, [0xD3] = {0x2E, 0}, [0xC7] = {0x24, 0},
     [0xCF] = {0x23, 0}, [0xC9] = {0x21, 0}, [0xD1] = {0x22, 0}, [0x9C] = {0x0D, 13}, [0x3A] = {0x14, 0},
 };
+// Use the same US keyboard layout for UIKit -> DIK, ToUnicode and WM_CHAR.
+static unsigned char key_character(int dik, int shift) {
+    unsigned char ch = (unsigned char)dikmap[dik].ch;
+    if (!shift || !ch) return ch;
+    if (ch >= 'a' && ch <= 'z') return (unsigned char)(ch - 'a' + 'A');
+    static const char plain[] = "1234567890-=[]\\;'`,./";
+    static const char upper[] = "!@#$%^&*()_+{}|:\"~<>?";
+    _Static_assert(sizeof plain == sizeof upper, "keyboard layout");
+    const char *p = strchr(plain, ch);
+    return p ? (unsigned char)upper[p - plain] : ch;
+}
+
+int input_char_to_dik(unsigned ch, int *shift) {
+    *shift = 0;
+    if (ch == '\n') ch = '\r';
+    if (!ch || ch > 127 || ch == 27) return 0;
+    for (int dik = 1; dik < 256; dik++) {
+        if (!dikmap[dik].ch) continue;
+        if (key_character(dik, 0) == ch) return dik;
+        if (key_character(dik, 1) == ch) { *shift = 1; return dik; }
+    }
+    return 0;
+}
+
 void host_post_message(uint32_t msg, uint32_t wp, uint32_t lp) __attribute__((weak));
 void host_post_message(uint32_t msg, uint32_t wp, uint32_t lp) { (void)msg; (void)wp; (void)lp; }
 void input_key(int dik, int down) {
@@ -91,11 +148,8 @@ void input_key(int dik, int down) {
     if (!changed || !dikmap[dik].vk) return;
     uint32_t lp = 1u | ((uint32_t)(dik & 0x7F) << 16) | (dik & 0x80 ? 1u << 24 : 0) | (down ? 0 : 0xC0000000u);
     host_post_message(down ? 0x0100 : 0x0101, dikmap[dik].vk, lp);              // WM_KEYDOWN / WM_KEYUP
-    char ch = dikmap[dik].ch;
-    if (down && ch) {
-        if (shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-        host_post_message(0x0102, (uint8_t)ch, lp);                               // WM_CHAR
-    }
+    unsigned char ch = key_character(dik, shift);
+    if (down && ch) host_post_message(0x0102, ch, lp);                              // WM_CHAR
 }
 void input_mouse_move(int dx, int dy) {
     pthread_mutex_lock(&lk);
@@ -139,9 +193,7 @@ int input_vk_down(int vk) {
 }
 int input_vk_to_char(int vk, int shift) {
     for (int dik = 1; dik < 256; dik++) if (dikmap[dik].vk == vk && dikmap[dik].ch) {
-        char ch = dikmap[dik].ch;
-        if (shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-        return (unsigned char)ch;
+        return key_character(dik, shift);
     }
     return 0;
 }
@@ -248,9 +300,8 @@ int fnv_menu_depth(void) {
         const char *e = getenv("FNV_MENU_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_MENU_FLAG_DEFAULT;
     }
-    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint32_t v;
-    memcpy(&v, MEM + host_image_base + (addr - 0x400000u), 4);
+    if (!read_flag(addr, &v, sizeof v)) return -1;
     // A plausible depth is a small count. Anything else means the address is wrong for this
     // build, and the caller is better off keeping the gameplay layout than flickering.
     return v <= 16u ? (int)v : -1;
@@ -289,9 +340,8 @@ int fnv_journal_open(void) {
         const char *e = getenv("FNV_JOURNAL_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_JOURNAL_FLAG_DEFAULT;
     }
-    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint32_t v;
-    memcpy(&v, MEM + host_image_base + (addr - 0x400000u), 4);
+    if (!read_flag(addr, &v, sizeof v)) return -1;
     return (int)(v & 1u);
 }
 
@@ -312,8 +362,8 @@ int fnv_weapon_drawn(void) {
         const char *e = getenv("FNV_WEAPON_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_WEAPON_FLAG_DEFAULT;
     }
-    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
-    uint8_t v = MEM[host_image_base + (addr - 0x400000u)];
+    uint8_t v;
+    if (!read_flag(addr, &v, sizeof v)) return -1;
     return v <= 1u ? (int)(v == 0) : -1;
 }
 
@@ -340,8 +390,8 @@ int fnv_dialogue_open(void) {
         const char *e = getenv("FNV_DIALOGUE_FLAG");
         addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : FNV_DIALOGUE_FLAG_DEFAULT;
     }
-    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
-    uint8_t v = MEM[host_image_base + (addr - 0x400000u)];
+    uint8_t v;
+    if (!read_flag(addr, &v, sizeof v)) return -1;
     return v <= 1u ? (int)v : -1;
 }
 
@@ -394,20 +444,19 @@ int fnv_text_input_wanted(void) {
         override_addr = e && *e ? (uint32_t)strtoul(e, NULL, 0) : 0;
         env_read = 1;
     }
-    if (!MEM || !host_image_base) return -1;
-    const uint8_t *img = MEM + host_image_base;
-    uint32_t pe, image_size;
-    memcpy(&pe, img + 0x3c, 4);
-    memcpy(&image_size, img + pe + 24 + 56, 4);                         // OptionalHeader.SizeOfImage
+    InputImage image = current_image();
+    if (!image.bytes) return -1;
     uint32_t addr = override_addr;
     if (!addr) {
+        const uint8_t *slot = image_bytes(image, FNV_INPUT_MANAGER_PTR - 0x400000u, 4);
+        if (!slot) return -1;
         uint32_t mgr;
-        memcpy(&mgr, img + (FNV_INPUT_MANAGER_PTR - 0x400000u), 4);
-        if (mgr < host_image_base || mgr - host_image_base >= image_size) return -1;
+        memcpy(&mgr, slot, 4);
+        if (mgr < image.base || mgr - image.base >= image.size) return -1;
         addr = mgr + FNV_TEXT_ALLOWED_OFFSET;
     }
-    if (addr < host_image_base || addr - host_image_base >= image_size) return -1;
-    uint8_t v = MEM[addr];
+    if (addr < image.base || addr - image.base >= image.size) return -1;
+    uint8_t v = image.bytes[addr - image.base];
     return v <= 16u ? (v > 0) : -1;
 }
 
@@ -466,9 +515,8 @@ int fnv_world_loaded(void) {
         cfg.up_draws = env_u32("FNV_WORLD_DRAWS_UP", cfg.up_draws);
         cfg.down_draws = env_u32("FNV_WORLD_DRAWS_DOWN", cfg.down_draws);
     }
-    if (!MEM || !host_image_base || addr < 0x400000u) return -1;
     uint32_t v;
-    memcpy(&v, MEM + host_image_base + (addr - 0x400000u), 4);
+    if (!read_flag(addr, &v, sizeof v)) return -1;
     int depth = fnv_menu_depth();
     int64_t draws = last_frame_draws();
     uint64_t now = monotonic_ms();
@@ -559,19 +607,13 @@ static uint32_t probe_addr[PROBE_MAX];
 static uint32_t probe_prev[PROBE_MAX];
 static int probe_n = -1;
 
-static uint32_t guest_u32(uint32_t va) {
-    uint32_t v = 0;
-    memcpy(&v, MEM + host_image_base + (va - 0x400000u), 4);
-    return v;
-}
-
 static void menu_probe_tick(uint64_t frame) {
     if (probe_n < 0) {
         probe_n = 0;
         const char *e = getenv("FNV_MENU_PROBE");
         if (e) for (const char *q = e; *q && probe_n < PROBE_MAX; ) {
             char *end; unsigned long v = strtoul(q, &end, 0);
-            if (end == q) break;
+            if (end == q || v > UINT32_MAX) break;
             probe_addr[probe_n++] = (uint32_t)v;
             q = (*end == ',') ? end + 1 : end;
         }
@@ -582,10 +624,11 @@ static void menu_probe_tick(uint64_t frame) {
             for (int i = 0; i < probe_n; i++) probe_prev[i] = 0xDEADBEEFu;
         }
     }
-    if (!probe_n || !MEM || !host_image_base) return;
+    if (!probe_n) return;
     int changed = 0;
     for (int i = 0; i < probe_n; i++) {
-        uint32_t v = guest_u32(probe_addr[i]);
+        uint32_t v;
+        if (!read_flag(probe_addr[i], &v, sizeof v)) continue;
         if (v != probe_prev[i]) { changed = 1; probe_prev[i] = v; }
     }
     if (changed) {

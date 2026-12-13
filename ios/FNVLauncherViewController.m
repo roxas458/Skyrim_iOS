@@ -1,4 +1,6 @@
 #import "FNVLauncherViewController.h"
+#import "FNVLauncherInfoViewController.h"
+#import "FNVSaveManagerViewController.h"
 #import "FNVSettings.h"
 #import "FNVSettingsViewController.h"
 #import "FNVGameGraphics.h"
@@ -162,6 +164,14 @@ typedef NS_ENUM(NSInteger, FNVSteamPanelPhase) {
 @property (nonatomic, strong) UIScrollView *readyMenuScroll;
 @property (nonatomic, strong) UILabel *editionLabel;
 @property (nonatomic, strong) UIButton *supportButton;
+@property (nonatomic, strong) UIButton *filesButton;
+@property (nonatomic, strong) UIButton *savesButton;
+@property (nonatomic, strong) UIButton *performanceButton;
+@property (nonatomic, strong) UIButton *aboutButton;
+@property (nonatomic, strong) UIScrollView *installationScroll;
+@property (nonatomic) BOOL checkingFiles;
+@property (nonatomic) NSUInteger inspectionID;
+@property (nonatomic) NSUInteger authID;
 @property (nonatomic, strong, readwrite) UIButton *playButton;
 @property (nonatomic, strong, readwrite) UIButton *graphicsButton;
 @property (nonatomic, strong, readwrite) UIButton *modsButton;
@@ -340,7 +350,9 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     btn.translatesAutoresizingMaskIntoConstraints = NO;
     [btn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
-    [btn.heightAnchor constraintGreaterThanOrEqualToConstant:(compactPhone ? 44 : 52)].active = YES;
+    NSLayoutConstraint *height = [btn.heightAnchor constraintGreaterThanOrEqualToConstant:(compactPhone ? 44 : 52)];
+    height.priority = UILayoutPriorityRequired - 1; // hidden stack rows collapse to zero
+    height.active = YES;
     return btn;
 }
 
@@ -366,7 +378,9 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     btn.translatesAutoresizingMaskIntoConstraints = NO;
     [btn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
-    [btn.heightAnchor constraintGreaterThanOrEqualToConstant:(compactPhone ? 42 : 46)].active = YES;
+    NSLayoutConstraint *height = [btn.heightAnchor constraintGreaterThanOrEqualToConstant:(compactPhone ? 44 : 46)];
+    height.priority = UILayoutPriorityRequired - 1;
+    height.active = YES;
     return btn;
 }
 
@@ -508,6 +522,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 - (void)handleWillResignActive {
     // Wipe in-progress password/2FA fields when app switches away (preserving QR / push confirmation polling).
     self.passwordField.text = @"";
+    self.guardCodeField.text = @"";
 }
 
 - (void)scrollActiveFieldIntoViewAnimated:(BOOL)animated {
@@ -606,15 +621,10 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 }
 
 - (void)handleWillEnterForeground {
-    if (self.downloader || self.unpackingInFlight || self.gameState == FNVLauncherGameStateReady) {
-        return;
-    }
-    FNVLauncherGameState next = FNVLauncherInspectGameRoot(self.gameRoot, self.expectedExeSHA256, NULL);
-    if (next != self.gameState) {
-        self.steamSetupActive = NO;
-        [self clearSensitiveInputs];
-        [self refreshGameState];
-    }
+    if (self.downloader || self.unpackingInFlight || self.checkingFiles ||
+        self.gameState == FNVLauncherGameStateReady || self.steamCloudAuthOnly) return;
+    // Keep an active login intact if the installation has not changed.
+    [self inspectFolderIfChanged:YES];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -666,13 +676,20 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     BOOL compactPhone = [self isCompactPhone];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
 
-    // --- Left Column ---
+    // Separate scroll areas keep installation and optimization actions reachable
+    // above the safe area on short phones, independent of the Steam keyboard.
+    UIScrollView *leftScroll = [UIScrollView new];
+    self.installationScroll = leftScroll;
+    leftScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    leftScroll.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    leftScroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [self.view addSubview:leftScroll];
     UIStackView *leftCol = [[UIStackView alloc] init];
     leftCol.axis = UILayoutConstraintAxisVertical;
     leftCol.spacing = compactPhone ? 10 : 14;
     leftCol.alignment = UIStackViewAlignmentFill;
     leftCol.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:leftCol];
+    [leftScroll addSubview:leftCol];
 
     UILabel *kicker = [UILabel new];
     kicker.text = @"NATIVE iOS EDITION";
@@ -707,7 +724,11 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     // Ready state menu stack
     self.playButton = [self makeLauncherMenuButton:@"Play" primary:YES action:@selector(playTapped)];
     self.graphicsButton = [self makeLauncherMenuButton:@"Settings" primary:NO action:@selector(graphicsTapped)];
-    self.modsButton = [self makeLauncherMenuButton:@"Mods" primary:NO action:@selector(modsTapped)];
+    self.filesButton = [self makeLauncherMenuButton:@"Game Files" primary:NO action:@selector(filesTapped)];
+    self.savesButton = [self makeLauncherMenuButton:@"Save Manager" primary:NO action:@selector(savesTapped)];
+    self.performanceButton = [self makeLauncherMenuButton:@"Performance" primary:NO action:@selector(performanceTapped)];
+    self.aboutButton = [self makeLauncherMenuButton:@"About" primary:NO action:@selector(aboutTapped)];
+    self.modsButton = [self makeLauncherMenuButton:@"Mod Manager" primary:NO action:@selector(modsTapped)];
     self.supportButton = [self makeLauncherMenuButton:@"Support" primary:NO action:@selector(supportTapped)];
     self.editionLabel=[UILabel new];
     self.editionLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
@@ -724,11 +745,12 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     self.footerSummaryLabel.textAlignment=NSTextAlignmentRight;
 
     self.menuStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        self.playButton, self.graphicsButton, self.modsButton, self.supportButton, self.footerSummaryLabel
+        self.playButton, self.graphicsButton, self.filesButton, self.savesButton,
+        self.modsButton, self.performanceButton, self.supportButton, self.aboutButton, self.footerSummaryLabel
     ]];
     self.menuStack.axis = UILayoutConstraintAxisVertical;
     self.menuStack.spacing=compactPhone?2:6;
-    [self.menuStack setCustomSpacing:12 afterView:self.supportButton];
+    [self.menuStack setCustomSpacing:12 afterView:self.aboutButton];
     // Independent scroll container prevents a tall menu or large text from
     // pushing the Play action outside the landscape safe area.
     self.readyMenuScroll=[UIScrollView new];
@@ -747,7 +769,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     menuCenter.priority=UILayoutPriorityDefaultLow;
     [NSLayoutConstraint activateConstraints:@[
         [self.readyMenuScroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-(compactPhone?12:30)],
-        [self.readyMenuScroll.leadingAnchor constraintGreaterThanOrEqualToAnchor:leftCol.trailingAnchor constant:12],
+        [self.readyMenuScroll.leadingAnchor constraintGreaterThanOrEqualToAnchor:leftScroll.trailingAnchor constant:12],
         [self.readyMenuScroll.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
         [self.readyMenuScroll.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8],
         [self.readyMenuScroll.widthAnchor constraintLessThanOrEqualToConstant:340],
@@ -971,10 +993,12 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     CGFloat cardPad = compactPhone ? 14.0 : 20.0;
     CGFloat qrSize = compactPhone ? 132.0 : 176.0;
 
-    NSLayoutConstraint *leftWidthProp = [leftCol.widthAnchor constraintEqualToAnchor:safe.widthAnchor
+    NSLayoutConstraint *leftWidthProp = [leftScroll.widthAnchor constraintEqualToAnchor:safe.widthAnchor
                                                                           multiplier:(compactPhone ? 0.42 : 0.36)];
     leftWidthProp.priority = UILayoutPriorityDefaultHigh;
 
+    NSLayoutConstraint *leftHeight = [leftScroll.heightAnchor constraintEqualToAnchor:leftScroll.contentLayoutGuide.heightAnchor];
+    leftHeight.priority = UILayoutPriorityDefaultHigh - 50;
     NSLayoutConstraint *cardContentHeight = [self.steamCardScrollView.heightAnchor
         constraintEqualToAnchor:self.steamCardScrollView.contentLayoutGuide.heightAnchor];
     cardContentHeight.priority = UILayoutPriorityDefaultHigh - 50; // 700: hugs content without crushing subviews
@@ -986,16 +1010,20 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
                                                                                            constant:-outerPad];
 
     [NSLayoutConstraint activateConstraints:@[
-        // Left column anchors (landscape-first)
-        [leftCol.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:(compactPhone ? 16 : 32)],
-        [leftCol.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
-        [leftCol.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:outerPad],
-        [leftCol.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-outerPad],
-        [leftCol.widthAnchor constraintLessThanOrEqualToConstant:350],
-        leftWidthProp,
+        [leftScroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:(compactPhone ? 16 : 32)],
+        [leftScroll.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [leftScroll.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:outerPad],
+        [leftScroll.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-outerPad],
+        [leftScroll.widthAnchor constraintLessThanOrEqualToConstant:350],
+        leftWidthProp, leftHeight,
+        [leftCol.leadingAnchor constraintEqualToAnchor:leftScroll.contentLayoutGuide.leadingAnchor],
+        [leftCol.trailingAnchor constraintEqualToAnchor:leftScroll.contentLayoutGuide.trailingAnchor],
+        [leftCol.topAnchor constraintEqualToAnchor:leftScroll.contentLayoutGuide.topAnchor],
+        [leftCol.bottomAnchor constraintEqualToAnchor:leftScroll.contentLayoutGuide.bottomAnchor],
+        [leftCol.widthAnchor constraintEqualToAnchor:leftScroll.frameLayoutGuide.widthAnchor],
 
         // Right Steam card
-        [self.steamCard.leadingAnchor constraintGreaterThanOrEqualToAnchor:leftCol.trailingAnchor constant:(compactPhone ? 16 : 28)],
+        [self.steamCard.leadingAnchor constraintGreaterThanOrEqualToAnchor:leftScroll.trailingAnchor constant:(compactPhone ? 16 : 28)],
         [self.steamCard.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-(compactPhone ? 16 : 28)],
         self.steamCardCenterYConstraint,
         [self.steamCard.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:outerPad],
@@ -1045,10 +1073,42 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 #pragma mark - State Management & Refresh
 
 - (void)refreshGameState {
-    NSString *detail = nil;
-    self.gameState = FNVLauncherInspectGameRoot(self.gameRoot, self.expectedExeSHA256, &detail);
-    self.stateDetailMessage = detail;
+    [self inspectFolderIfChanged:NO];
+}
 
+- (void)inspectFolderIfChanged:(BOOL)onlyChanges {
+    if (self.checkingFiles || self.astcBuilding || self.shaderBuilding || self.downloader || self.unpackingInFlight) return;
+    NSUInteger request = ++self.inspectionID;
+    NSURL *root = self.gameRoot;
+    NSString *expected = self.expectedExeSHA256;
+    if (!onlyChanges) {
+        self.checkingFiles = YES;
+        self.steamSetupActive = NO;
+        [self stopQRPolling];
+        [self clearSensitiveInputs];
+        [self applyVisibleUIForState];
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *detail = nil;
+        FNVLauncherGameState state = FNVLauncherInspectGameRoot(root, expected, &detail);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            FNVLauncherViewController *vc = weakSelf;
+            if (!vc || request != vc.inspectionID) return;
+            vc.checkingFiles = NO;
+            if (onlyChanges && (state == vc.gameState || vc.downloader || vc.unpackingInFlight)) return;
+            vc.steamSetupActive = NO;
+            [vc stopQRPolling];
+            [vc clearSensitiveInputs];
+            [vc applyInspection:state detail:detail];
+        });
+    });
+}
+
+- (void)applyInspection:(FNVLauncherGameState)state detail:(NSString *)detail {
+    self.gameState = state;
+    self.stateDetailMessage = detail;
+    self.installationScroll.contentOffset = CGPointZero;
     if (self.gameState == FNVLauncherGameStateReady) {
         self.steamSetupActive = NO;
         [self stopQRPolling];
@@ -1076,7 +1136,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 - (void)updateFooterSummary {
     FNVSettings *s = FNVSettings.shared;
     NSString *presetName = s.gameGraphics ? FNVQualityPresetName([s.gameGraphics matchAtLaunch:NO].preset) : @"Default";
-    NSString *scaleStr = [NSString stringWithFormat:@"%ld%% scale", (long)s.renderScalePct];
+    NSString *scaleStr = [NSString stringWithFormat:@"%ld%% scale · %ld FPS target", (long)s.renderScalePct, (long)s.fpsLimit];
     FNVSteamCloud *cloud = [FNVSteamCloud shared];
     NSString *cloudStr = cloud.isSignedIn ? @" · Steam Cloud" : @"";
     const char *rootPath = self.gameRoot.fileSystemRepresentation;
@@ -1091,15 +1151,25 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 }
 
 - (void)applyVisibleUIForState {
-    BOOL ready = (self.gameState == FNVLauncherGameStateReady && !self.steamSetupActive);
+    BOOL ready = !self.checkingFiles && (self.gameState == FNVLauncherGameStateReady && !self.steamSetupActive);
     BOOL optimizing = (ready && (self.astcBuilding || self.shaderBuilding));
-    BOOL unpacking = (self.gameState == FNVLauncherGameStateNeedsUnpack && !self.steamSetupActive);
-    BOOL mismatch = (self.gameState == FNVLauncherGameStateHashMismatch && !self.steamSetupActive);
-    BOOL showSteamCard = (self.gameState == FNVLauncherGameStateMissingGame || self.steamSetupActive);
+    BOOL unpacking = !self.checkingFiles && (self.gameState == FNVLauncherGameStateNeedsUnpack && !self.steamSetupActive);
+    BOOL mismatch = !self.checkingFiles && (self.gameState == FNVLauncherGameStateHashMismatch && !self.steamSetupActive);
+    BOOL showSteamCard = !self.checkingFiles && (self.gameState == FNVLauncherGameStateMissingGame || self.steamSetupActive);
 
+    BOOL revealMenu = self.readyMenuScroll.hidden && ready && !optimizing;
     self.menuStack.hidden = !ready || optimizing;
     self.readyMenuScroll.hidden = self.menuStack.hidden;
     self.editionLabel.hidden = !ready || optimizing;
+    if (revealMenu) {
+        self.readyMenuScroll.contentOffset = CGPointZero;
+        if (!UIAccessibilityIsReduceMotionEnabled() && self.view.window) {
+            self.readyMenuScroll.alpha = 0;
+            [UIView animateWithDuration:0.22 delay:0
+                options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                animations:^{ self.readyMenuScroll.alpha = 1; } completion:nil];
+        }
+    }
     self.scrimView.gradientLayer.colors = (ready && !optimizing) ? @[
         (id)[UIColor colorWithWhite:0.02 alpha:0.32].CGColor,
         (id)[UIColor colorWithWhite:0.02 alpha:0.08].CGColor,
@@ -1110,12 +1180,14 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     self.astcCard.hidden = !optimizing;
     self.unpackCard.hidden = !unpacking;
     self.retryUnpackButton.hidden = !(unpacking && !self.unpackingInFlight);
-    self.guideLabel.hidden = !(mismatch || showSteamCard);
-    self.recheckButton.hidden = self.steamCloudAuthOnly || !(mismatch || showSteamCard);
+    self.guideLabel.hidden = !(self.checkingFiles || mismatch || showSteamCard);
+    self.recheckButton.hidden = self.steamCloudAuthOnly || self.steamPanelPhase == FNVSteamPanelDownloading || self.downloader || !(mismatch || showSteamCard);
     self.forceSteamButton.hidden = !mismatch;
     self.steamCard.hidden = !showSteamCard;
 
-    if (mismatch) {
+    if (self.checkingFiles) {
+        self.guideLabel.text = @"Checking game files…";
+    } else if (mismatch) {
         self.guideLabel.text = [NSString stringWithFormat:
             @"%@\n\nReplace TESV.exe in Documents/Skyrim or sign in to Steam to download a matching copy.",
             self.stateDetailMessage ?: @"TESV.exe version mismatch."];
@@ -1176,20 +1248,40 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 #pragma mark - Ready Actions
 
 - (void)playTapped {
-    if (self.gameState != FNVLauncherGameStateReady || self.steamSetupActive ||
+    if (self.checkingFiles || self.gameState != FNVLauncherGameStateReady || self.steamSetupActive ||
         self.astcBuilding || self.shaderBuilding || self.unpackingInFlight || self.downloader) return;
     if (self.playCallback) self.playCallback();
 }
 
-- (void)supportTapped {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Skyrim_iOS"
-        message:@"Independent iPhone and iPad port based on Arefaris/skyrim-ios. For installation instructions, source code and bug reports, visit the project repository." preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Project on GitHub" style:UIAlertActionStyleDefault handler:^(UIAlertAction *unused){
-        NSURL *url=[NSURL URLWithString:@"https://github.com/roxas458/Skyrim_iOS"];
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+- (void)presentLauncherSheet:(UIViewController *)page {
+    if (self.presentedViewController || self.checkingFiles) return;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    nav.modalPresentationStyle = UIModalPresentationFormSheet;
+    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)showInfoPage:(FNVLauncherPage)page {
+    FNVLauncherInfoViewController *vc = [[FNVLauncherInfoViewController alloc]
+        initWithPage:page root:self.gameRoot expectedHash:self.expectedExeSHA256];
+    __weak typeof(self) weakSelf = self;
+    vc.onRecheck = ^{ [weakSelf recheckTapped]; };
+    [self presentLauncherSheet:vc];
+}
+
+- (void)filesTapped   { [self showInfoPage:FNVLauncherPageFiles]; }
+- (void)supportTapped { [self showInfoPage:FNVLauncherPageSupport]; }
+- (void)aboutTapped   { [self showInfoPage:FNVLauncherPageAbout]; }
+
+- (void)savesTapped {
+    [self presentLauncherSheet:[[FNVSaveManagerViewController alloc] initWithGameRoot:self.gameRoot]];
+}
+
+- (void)performanceTapped {
+    FNVSettingsViewController *vc = [[FNVSettingsViewController alloc] initWithMode:FNVSettingsModePerformance];
+    __weak typeof(self) weakSelf = self;
+    vc.onDismiss = ^{ [weakSelf updateFooterSummary]; };
+    [self presentLauncherSheet:vc];
 }
 
 - (void)graphicsTapped {
@@ -1202,7 +1294,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
         FNVSteamCloud *cloud = [FNVSteamCloud shared];
         NSString *acct = cloud.signedInAccountName;
         NSString *prefix = acct.length ? [NSString stringWithFormat:@"Signed in as %@ · ", acct] : @"";
-        return [NSString stringWithFormat:@"%@%@\nSaves sync automatically so they persist even if you reinstall the app.",
+        return [NSString stringWithFormat:@"%@%@\nConfirm your latest sync before removing the app. Keep a separate copy of plugin companions.",
                 prefix, cloud.lastSyncSummary];
     };
     vc.onSteamCloudSignIn = ^{
@@ -1239,7 +1331,6 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 }
 
 - (void)recheckTapped {
-    self.steamSetupActive = NO;
     [self refreshGameState];
 }
 
@@ -1423,6 +1514,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
 #pragma mark - Steam Auth (QR + Password) & Download Flow
 
 - (void)stopQRPolling {
+    ++self.authID;
     [self.qrPollTimer invalidate];
     self.qrPollTimer = nil;
     self.qrPollInFlight = NO;
@@ -1492,8 +1584,10 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [self applyVisibleUIForState];
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = self.authID;
     [self.steamClient beginQRAuthSessionWithCompletion:^(FNVSteamQRSession *session, NSError *error) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (!s || !s.steamSetupActive) return;
         if (error || !session) {
             s.steamPanelPhase = FNVSteamPanelError;
@@ -1529,10 +1623,12 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [self applyVisibleUIForState];
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = self.authID;
     [self.steamClient beginCredentialAuthWithAccountName:user
                                             passwordUTF8:pwData
                                               completion:^(FNVSteamCredentialSession *session, NSError *error) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (!s || !s.steamSetupActive) return;
         if (error || !session) {
             [s showCredentialsLoginFormWithStatus:(error.localizedDescription ?: @"Steam sign-in failed.")];
@@ -1620,11 +1716,13 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [self applyVisibleUIForState];
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = self.authID;
     [self.steamClient submitSteamGuardCode:code
                                   codeType:self.activeCodeGuardType
                                    session:self.credSession
                                 completion:^(NSError *error) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (!s || !s.credSession) return;
         if (error) {
             s.steamPanelPhase = FNVSteamPanelGuard;
@@ -1642,9 +1740,11 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     self.qrPollInFlight = YES;
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = self.authID;
     [self.steamClient pollCredentialAuthSession:self.credSession
                                      completion:^(FNVSteamAuthResult *auth, BOOL expired, NSError *error) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (!s) return;
         s.qrPollInFlight = NO;
         if (s.steamPanelPhase != FNVSteamPanelGuard && s.steamPanelPhase != FNVSteamPanelVerifying) return;
@@ -1693,6 +1793,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     self.qrPollInFlight = YES;
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = self.authID;
     [self.steamClient pollQRAuthSession:self.qrSession
                              completion:^(FNVSteamQRSession *updated,
                                           FNVSteamAuthResult *auth,
@@ -1700,6 +1801,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
                                           BOOL expired,
                                           NSError *error) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (!s) return;
         s.qrPollInFlight = NO;
         if (s.steamPanelPhase != FNVSteamPanelQR) return;
@@ -1748,10 +1850,11 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
         [self applyVisibleUIForState];
 
         __weak typeof(self) weakSelf = self;
+        NSUInteger generation = self.authID;
         [[FNVSteamCloud shared] syncNowWithCompletion:^(FNVSteamCloudSyncReport *report) {
             (void)report;
             __strong typeof(weakSelf) s = weakSelf;
-            if (!s) return;
+            if (!s || s.authID != generation) return;
             s.steamCloudAuthOnly = NO;
             s.steamSetupActive = NO;
             [s refreshGameState];
@@ -1767,14 +1870,17 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
     [self applyVisibleUIForState];
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = self.authID;
     [self.steamClient verifySkyrimOwnershipWithAuth:auth
                                       statusHandler:^(NSString *status) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (s && s.steamPanelPhase == FNVSteamPanelVerifying) {
             s.steamStatusLabel.text = status;
         }
     } completion:^(FNVSteamOwnershipResult *result, NSError *error) {
         __strong typeof(weakSelf) s = weakSelf;
+        if (s.authID != generation) return;
         if (!s) return;
         if (error || !result) {
             s.steamPanelPhase = FNVSteamPanelError;
@@ -1834,6 +1940,7 @@ static void FNVLauncherAstcProgress(uint32_t done, uint32_t total, const char *n
         if (!s) return;
         s.downloader = nil;
         if (success) {
+            s.steamPanelPhase = FNVSteamPanelQR;
             s.steamSetupActive = NO;
             [s refreshGameState];
             return;

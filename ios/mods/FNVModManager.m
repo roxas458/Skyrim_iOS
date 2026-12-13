@@ -2,6 +2,7 @@
 #import "FNVModArchive.h"
 #import "FNVGameGraphics.h"
 #include "mod_vfs.h"
+#include <sys/stat.h>
 
 static uint16_t ReadLE16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 static uint32_t ReadLE32(const uint8_t *p) {
@@ -103,6 +104,7 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
 
 @interface FNVModManager ()
 @property (nonatomic, copy, readwrite, nullable) NSURL *gameRoot;
+@property (nonatomic, strong, readwrite, nullable) NSError *configurationError;
 @property (nonatomic, strong) NSMutableArray<FNVModEntry *> *mutableMods;
 @property (nonatomic, strong) NSMutableArray<FNVPluginEntry *> *mutablePlugins;
 @property (nonatomic, strong) NSDictionary<NSString *, NSNumber *> *savedPluginEnabledByLower;
@@ -187,6 +189,7 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
 
 - (void)reload {
     if (!self.gameRoot) return;
+    self.configurationError = nil;
     [self loadModList];
     [self loadSavedLoadOrder];
     [self rebuildPluginListAndMissingMasters];
@@ -195,18 +198,96 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
 
 #pragma mark - Persistence
 
+static BOOL SafeComponent(NSString *value) {
+    return [value isKindOfClass:NSString.class] && value.length &&
+        ![value isEqualToString:@"."] && ![value isEqualToString:@".."] &&
+        ![value containsString:@"/"] && ![value containsString:@"\\"] &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
+}
+
+static BOOL IsRealDirectory(NSURL *url) {
+    struct stat st;
+    return url && lstat(url.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static NSError *ModError(NSString *message) {
+    return [NSError errorWithDomain:@"FNVModManager" code:3 userInfo:@{NSLocalizedDescriptionKey:message}];
+}
+
+// Both files use the existing array format. Reject the entire snapshot on a
+// bad path or duplicate key so a partial read never replaces a good backup.
+static NSArray *DecodeConfiguration(NSData *data, BOOL isModList) {
+    if (!data.length) return nil;
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![json isKindOfClass:NSArray.class]) return nil;
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSDictionary *row in json) {
+        if (![row isKindOfClass:NSDictionary.class]) return nil;
+        NSString *name = row[isModList ? @"folderName" : @"filename"];
+        if (!SafeComponent(name) || [seen containsObject:name.lowercaseString]) return nil;
+        [seen addObject:name.lowercaseString];
+        if (row[@"enabled"] && ![row[@"enabled"] isKindOfClass:NSNumber.class]) return nil;
+        if (isModList && row[@"plugins"]) {
+            if (![row[@"plugins"] isKindOfClass:NSArray.class]) return nil;
+            for (NSString *plugin in row[@"plugins"]) if (!SafeComponent(plugin)) return nil;
+        }
+    }
+    return json;
+}
+
+- (NSArray *)readConfiguration:(NSURL *)url {
+    BOOL isModList = [url isEqual:self.modlistJSONURL];
+    NSURL *backup = [url URLByAppendingPathExtension:@"bak"];
+    NSArray *rows = DecodeConfiguration([NSData dataWithContentsOfURL:url], isModList);
+    if (rows) return rows;
+    rows = DecodeConfiguration([NSData dataWithContentsOfURL:backup], isModList);
+    if (rows) {
+        fprintf(stderr, "[mods] Recovered %s from backup.\n", url.lastPathComponent.UTF8String);
+    } else if ([NSFileManager.defaultManager fileExistsAtPath:url.path] ||
+               [NSFileManager.defaultManager fileExistsAtPath:backup.path]) {
+        self.configurationError = ModError([NSString stringWithFormat:
+            @"Could not read %@ or its backup. Check the files in Mods.", url.lastPathComponent]);
+    }
+    return rows;
+}
+
+- (BOOL)saveConfiguration:(NSArray *)rows atURL:(NSURL *)url {
+    NSError *error = nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:rows
+                                                   options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                     error:&error];
+    BOOL isModList = [url isEqual:self.modlistJSONURL];
+    BOOL ok = data && [fm createDirectoryAtURL:self.modsStorageRoot withIntermediateDirectories:YES
+                                    attributes:nil error:&error] && IsRealDirectory(self.modsStorageRoot);
+    if (ok && [fm fileExistsAtPath:url.path]) {
+        NSData *previous = [NSData dataWithContentsOfURL:url options:0 error:&error];
+        NSArray *oldRows = DecodeConfiguration(previous, isModList);
+        NSURL *backup = [url URLByAppendingPathExtension:@"bak"];
+        if ([oldRows isEqualToArray:rows]) {
+            self.configurationError = nil;
+            return YES;
+        }
+        // Never rotate malformed data over a known-good copy.
+        if (oldRows) ok = [previous writeToURL:backup options:NSDataWritingAtomic error:&error];
+        else ok = previous && DecodeConfiguration([NSData dataWithContentsOfURL:backup], isModList);
+    }
+    if (ok && [data writeToURL:url options:NSDataWritingAtomic error:&error]) {
+        self.configurationError = nil;
+        return YES;
+    }
+    [self reload];
+    self.configurationError = error ?: ModError([NSString stringWithFormat:
+        @"Cannot safely update %@. Check the Mods folder and its backup.", url.lastPathComponent]);
+    return NO;
+}
+
 - (void)loadModList {
     [self.mutableMods removeAllObjects];
-    NSData *data = [NSData dataWithContentsOfURL:[self modlistJSONURL]];
-    if (!data.length) return;
-    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![json isKindOfClass:NSArray.class]) return;
-    NSFileManager *fm = NSFileManager.defaultManager;
-    for (id item in (NSArray *)json) {
-        if (![item isKindOfClass:NSDictionary.class]) continue;
-        NSDictionary *d = item;
-        NSString *folder = [d[@"folderName"] isKindOfClass:NSString.class] ? d[@"folderName"] : nil;
-        if (!folder.length) continue;
+    NSArray *json = [self readConfiguration:self.modlistJSONURL];
+    if (!IsRealDirectory(self.modsStorageRoot) || !IsRealDirectory(self.modsDirURL)) return;
+    for (NSDictionary *d in json) {
+        NSString *folder = d[@"folderName"];
         FNVModEntry *m = [FNVModEntry new];
         m.modID = [d[@"modID"] isKindOfClass:NSString.class] ? d[@"modID"] : folder;
         m.name = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : folder;
@@ -221,15 +302,14 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
         m.hasSKSEDll = [d[@"hasSKSEDll"] isKindOfClass:NSNumber.class] ? [d[@"hasSKSEDll"] boolValue] : NO;
         m.seCompatibilityWarning = [d[@"seCompatibilityWarning"] isKindOfClass:NSString.class] ? d[@"seCompatibilityWarning"] : nil;
         m.installedTimestamp = [d[@"installedTimestamp"] isKindOfClass:NSNumber.class] ? [d[@"installedTimestamp"] doubleValue] : 0;
-        if ([fm fileExistsAtPath:[self modFolderURLForEntry:m].path]) {
+        if (IsRealDirectory([self modFolderURLForEntry:m])) {
             [self.mutableMods addObject:m];
         }
     }
 }
 
-- (void)saveModList {
-    if (!self.gameRoot) return;
-    [NSFileManager.defaultManager createDirectoryAtURL:[self modsStorageRoot] withIntermediateDirectories:YES attributes:nil error:NULL];
+- (BOOL)saveModList {
+    if (!self.gameRoot) return NO;
     NSMutableArray *arr = [NSMutableArray arrayWithCapacity:self.mutableMods.count];
     for (FNVModEntry *m in self.mutableMods) {
         NSMutableDictionary *d = [@{
@@ -251,27 +331,18 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
         }
         [arr addObject:d];
     }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:arr options:NSJSONWritingPrettyPrinted error:NULL];
-    if (json) [json writeToURL:[self modlistJSONURL] atomically:YES];
+    return [self saveConfiguration:arr atURL:self.modlistJSONURL];
 }
 
 - (void)loadSavedLoadOrder {
     NSMutableDictionary *enabledMap = [NSMutableDictionary dictionary];
     NSMutableArray *order = [NSMutableArray array];
-    NSData *data = [NSData dataWithContentsOfURL:[self loadOrderJSONURL]];
-    if (data.length) {
-        id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-        if ([json isKindOfClass:NSArray.class]) {
-            for (id item in (NSArray *)json) {
-                if (![item isKindOfClass:NSDictionary.class]) continue;
-                NSString *fn = item[@"filename"];
-                if (![fn isKindOfClass:NSString.class] || !fn.length) continue;
-                NSString *low = fn.lowercaseString;
-                [order addObject:low];
-                if ([item[@"enabled"] isKindOfClass:NSNumber.class]) {
-                    enabledMap[low] = item[@"enabled"];
-                }
-            }
+    NSArray *json = [self readConfiguration:self.loadOrderJSONURL];
+    if (json) {
+        for (NSDictionary *row in json) {
+            NSString *low = [row[@"filename"] lowercaseString];
+            [order addObject:low];
+            if (row[@"enabled"]) enabledMap[low] = row[@"enabled"];
         }
     } else {
         // Seed initial state from existing plugins.txt if present
@@ -293,9 +364,8 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
     self.savedPluginOrderLower = [order copy];
 }
 
-- (void)saveLoadOrder {
-    if (!self.gameRoot) return;
-    [NSFileManager.defaultManager createDirectoryAtURL:[self modsStorageRoot] withIntermediateDirectories:YES attributes:nil error:NULL];
+- (BOOL)saveLoadOrder {
+    if (!self.gameRoot) return NO;
     NSMutableArray *arr = [NSMutableArray arrayWithCapacity:self.mutablePlugins.count];
     NSMutableDictionary *enabledMap = [NSMutableDictionary dictionary];
     NSMutableArray *order = [NSMutableArray array];
@@ -305,10 +375,28 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
         [order addObject:low];
         enabledMap[low] = @(p.enabled);
     }
+    // Keep hidden slots in the JSON only. Disabled mods must not leak
+    // into the active text files, VFS, or master dependency checks.
+    NSMutableDictionary<NSString *, NSString *> *hidden = [NSMutableDictionary dictionary];
+    for (FNVModEntry *m in self.mutableMods) {
+        if (m.enabled) continue;
+        for (NSString *filename in m.plugins) hidden[filename.lowercaseString] = filename;
+    }
+    NSUInteger slot = 0;
+    for (NSString *low in self.savedPluginOrderLower) {
+        if (hidden[low] && !enabledMap[low]) {
+            NSUInteger idx = MIN(slot, order.count);
+            NSNumber *enabled = self.savedPluginEnabledByLower[low] ?: @YES;
+            [arr insertObject:@{@"filename":hidden[low], @"enabled":enabled} atIndex:idx];
+            [order insertObject:low atIndex:idx];
+            enabledMap[low] = enabled;
+        }
+        if (enabledMap[low]) slot++;
+    }
+    if (![self saveConfiguration:arr atURL:self.loadOrderJSONURL]) return NO;
     self.savedPluginOrderLower = [order copy];
     self.savedPluginEnabledByLower = [enabledMap copy];
-    NSData *json = [NSJSONSerialization dataWithJSONObject:arr options:NSJSONWritingPrettyPrinted error:NULL];
-    if (json) [json writeToURL:[self loadOrderJSONURL] atomically:YES];
+    return YES;
 }
 
 #pragma mark - Plugins & Conflict Inspection
@@ -413,6 +501,12 @@ static uint32_t ReadBSAVersionAtPath(NSString *path) {
     for (FNVPluginEntry *pe in sorted) {
         if (pe.isMaster) [mastersOnly addObject:pe];
         else [espsOnly addObject:pe];
+    }
+    // A hand-edited list or initial plugins.txt can omit the base master.
+    FNVPluginEntry *base = byLower[@"skyrim.esm"];
+    if (base) {
+        [mastersOnly removeObjectIdenticalTo:base];
+        [mastersOnly insertObject:base atIndex:0];
     }
     [self.mutablePlugins removeAllObjects];
     [self.mutablePlugins addObjectsFromArray:mastersOnly];
@@ -526,12 +620,57 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     return s.length ? s : @"Mod";
 }
 
+// Verify a replacement in staging before it can modify the active list.
+static BOOL PackageHasFiles(NSURL *folder, NSArray<NSString *> *required) {
+    for (NSString *path in required) {
+        struct stat st;
+        NSURL *url = [folder URLByAppendingPathComponent:path];
+        if (lstat(url.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) return NO;
+    }
+    return YES;
+}
+
+static NSArray<NSString *> *NativePackFiles(void) {
+    return @[
+        @"FISS.esp",
+        @"Scripts/ConsoleUtil.pex",
+        @"Scripts/FISSFactory.pex",
+        @"Scripts/MfgConsoleFunc.pex",
+        @"Scripts/PapyrusUtil.pex",
+        @"Scripts/StorageUtil.pex",
+        @"Scripts/JsonUtil.pex",
+        @"Scripts/MiscUtil.pex",
+        @"Scripts/ActorUtil.pex",
+        @"Scripts/JContainers.pex",
+        @"Scripts/JValue.pex",
+        @"Scripts/JMap.pex",
+        @"Scripts/JArray.pex",
+        @"Scripts/JDB.pex"
+    ];
+}
+
 - (void)installArchiveAtURL:(NSURL *)archiveURL
               suggestedName:(NSString *)name
                  nexusModID:(NSInteger)nexusModID
                 nexusFileID:(NSInteger)nexusFileID
                     version:(NSString *)version
                  pathMapper:(NSString * _Nullable (^ _Nullable)(NSString *archivePath))customMapper
+                   progress:(void (^ _Nullable)(NSUInteger doneFiles,
+                                                NSUInteger totalFiles,
+                                                uint64_t doneBytes,
+                                                uint64_t totalBytes))progress
+                 completion:(void (^)(FNVModEntry * _Nullable mod, NSError * _Nullable error))completion {
+    [self installArchiveAtURL:archiveURL suggestedName:name nexusModID:nexusModID nexusFileID:nexusFileID
+                      version:version pathMapper:customMapper requiredFiles:@[] progress:progress completion:completion];
+}
+
+- (void)installArchiveAtURL:(NSURL *)archiveURL
+              suggestedName:(NSString *)name
+                 nexusModID:(NSInteger)nexusModID
+                nexusFileID:(NSInteger)nexusFileID
+                    version:(NSString *)version
+                 pathMapper:(NSString * _Nullable (^ _Nullable)(NSString *archivePath))customMapper
+              requiredFiles:(NSArray<NSString *> *)required
                    progress:(void (^ _Nullable)(NSUInteger doneFiles,
                                                 NSUInteger totalFiles,
                                                 uint64_t doneBytes,
@@ -556,11 +695,18 @@ static NSString *SanitizedFolderComponent(NSString *name) {
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSFileManager *fm = NSFileManager.defaultManager;
-        [fm createDirectoryAtURL:modsDir withIntermediateDirectories:YES attributes:nil error:NULL];
-
         NSError *err = nil;
+        if (![fm createDirectoryAtURL:modsDir withIntermediateDirectories:YES attributes:nil error:&err] ||
+            !IsRealDirectory(modsDir.URLByDeletingLastPathComponent) || !IsRealDirectory(modsDir) ||
+            ![fm createDirectoryAtURL:stagingDir withIntermediateDirectories:NO attributes:nil error:&err]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) completion(nil, err ?: ModError(@"Cannot create a safe staging directory in Mods."));
+            });
+            return;
+        }
         NSArray<FNVModArchiveEntry *> *entries = [FNVModArchive listEntriesAtURL:archiveURL error:&err];
         if (!entries) {
+            [fm removeItemAtURL:stagingDir error:NULL];
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (completion) completion(nil, err);
             });
@@ -651,11 +797,11 @@ static NSString *SanitizedFolderComponent(NSString *name) {
             }
         }
 
-        if (fileCount == 0) {
+        if (fileCount == 0 || !PackageHasFiles(stagingDir, required)) {
             [fm removeItemAtURL:stagingDir error:NULL];
             NSError *emptyErr = [NSError errorWithDomain:@"FNVModManager"
                                                     code:2
-                                                userInfo:@{NSLocalizedDescriptionKey: @"No mod files matched inside this archive."}];
+                                                userInfo:@{NSLocalizedDescriptionKey: @"The archive is empty or missing required package files."}];
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (completion) completion(nil, emptyErr);
             });
@@ -694,8 +840,17 @@ static NSString *SanitizedFolderComponent(NSString *name) {
         mod.installedTimestamp = NSDate.date.timeIntervalSince1970;
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (![self.modsDirURL isEqual:modsDir]) {
+                [fm removeItemAtURL:finalDir error:NULL];
+                if (completion) completion(nil, ModError(@"The game folder changed during installation."));
+                return;
+            }
             [self.mutableMods addObject:mod];
-            [self saveModList];
+            if (![self saveModList]) {
+                [fm removeItemAtURL:finalDir error:NULL];
+                if (completion) completion(nil, self.configurationError);
+                return;
+            }
             [self rebuildPluginListAndMissingMasters];
             [self saveLoadOrder];
             [self recomputeConflicts];
@@ -710,7 +865,7 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     FNVModEntry *m = self.mutableMods[index];
     if (m.enabled == enabled) return;
     m.enabled = enabled;
-    [self saveModList];
+    if (![self saveModList]) return;
     [self rebuildPluginListAndMissingMasters];
     [self saveLoadOrder];
     [self recomputeConflicts];
@@ -722,8 +877,12 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     FNVModEntry *item = self.mutableMods[fromIdx];
     [self.mutableMods removeObjectAtIndex:fromIdx];
     [self.mutableMods insertObject:item atIndex:toIdx];
-    [self saveModList];
+    if (![self saveModList]) return;
+    // A higher-priority mod can replace an ESP, including its master list.
+    [self rebuildPluginListAndMissingMasters];
+    [self saveLoadOrder];
     [self recomputeConflicts];
+    [self syncPluginsTxtAndIni];
 }
 
 - (void)renameModAtIndex:(NSUInteger)index toName:(NSString *)newName {
@@ -731,7 +890,7 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     NSString *trimmed = [newName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!trimmed.length) return;
     self.mutableMods[index].name = trimmed;
-    [self saveModList];
+    if (![self saveModList]) return;
     [self rebuildPluginListAndMissingMasters];
     [self recomputeConflicts];
 }
@@ -740,13 +899,23 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     if (index >= self.mutableMods.count) return NO;
     FNVModEntry *m = self.mutableMods[index];
     NSURL *folder = [self modFolderURLForEntry:m];
-    if ([NSFileManager.defaultManager fileExistsAtPath:folder.path]) {
-        if (![NSFileManager.defaultManager removeItemAtURL:folder error:error]) {
-            return NO;
-        }
+    if (!SafeComponent(m.folderName) || !IsRealDirectory(self.modsStorageRoot) ||
+        !IsRealDirectory(self.modsDirURL) || !IsRealDirectory(folder)) {
+        if (error) *error = ModError(@"The installed mod folder has changed. Reload the list.");
+        return NO;
     }
+    // Persist the removal before deleting the files. A write failure must
+    // leave the installed mod available on the next launch.
     [self.mutableMods removeObjectAtIndex:index];
-    [self saveModList];
+    if (![self saveModList]) {
+        if (error) *error = self.configurationError;
+        return NO;
+    }
+    if (![NSFileManager.defaultManager removeItemAtURL:folder error:error]) {
+        [self.mutableMods insertObject:m atIndex:index];
+        [self saveModList];
+        return NO;
+    }
     [self rebuildPluginListAndMissingMasters];
     [self saveLoadOrder];
     [self recomputeConflicts];
@@ -762,8 +931,7 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     if (pe.isLocked && !enabled) return;
     pe.enabled = enabled;
     [self refreshMissingMasters];
-    [self saveLoadOrder];
-    [self syncPluginsTxtAndIni];
+    if ([self saveLoadOrder]) [self syncPluginsTxtAndIni];
 }
 
 - (void)movePluginFromIndex:(NSUInteger)fromIdx toIndex:(NSUInteger)toIdx {
@@ -778,8 +946,7 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     [self.mutablePlugins removeObjectAtIndex:fromIdx];
     [self.mutablePlugins insertObject:moving atIndex:toIdx];
     [self refreshMissingMasters];
-    [self saveLoadOrder];
-    [self syncPluginsTxtAndIni];
+    if ([self saveLoadOrder]) [self syncPluginsTxtAndIni];
 }
 
 - (void)autoSortPlugins {
@@ -794,7 +961,7 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     // Topological sort respecting requiredMasters (tie-breaking by official order, then current relative order)
     NSArray<FNVPluginEntry *> * (^topoSort)(NSArray<FNVPluginEntry *> *) = ^NSArray<FNVPluginEntry *> *(NSArray<FNVPluginEntry *> *group) {
         NSMutableArray<FNVPluginEntry *> *remaining = [group mutableCopy];
-        [remaining sortUsingComparator:^NSComparisonResult(FNVPluginEntry *a, FNVPluginEntry *b) {
+        [remaining sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(FNVPluginEntry *a, FNVPluginEntry *b) {
             NSUInteger ia = [official indexOfObject:a.filename.lowercaseString];
             NSUInteger ib = [official indexOfObject:b.filename.lowercaseString];
             if (ia != NSNotFound && ib != NSNotFound) return ia < ib ? NSOrderedAscending : NSOrderedDescending;
@@ -838,8 +1005,7 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     [self.mutablePlugins addObjectsFromArray:topoSort(masters)];
     [self.mutablePlugins addObjectsFromArray:topoSort(esps)];
     [self refreshMissingMasters];
-    [self saveLoadOrder];
-    [self syncPluginsTxtAndIni];
+    if ([self saveLoadOrder]) [self syncPluginsTxtAndIni];
 }
 
 #pragma mark - Skyrim Output Sync (plugins.txt, INI, C VFS)
@@ -879,43 +1045,43 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     }
 }
 
-- (void)applyToVFS {
-    if (!self.gameRoot) {
-        mod_vfs_reset();
-        return;
-    }
-
+- (BOOL)applyToVFS {
+    mod_vfs_reset();
+    if (!self.gameRoot) return NO;
     NSMutableArray<NSString *> *modPaths = [NSMutableArray array];
     for (FNVModEntry *m in self.mutableMods) {
-        if (m.enabled) {
-            [modPaths addObject:[self modFolderURLForEntry:m].path];
-        }
+        if (m.enabled) [modPaths addObject:[self modFolderURLForEntry:m].path];
     }
-
-    if (modPaths.count == 0) {
-        mod_vfs_configure(self.gameRoot.fileSystemRepresentation, NULL, 0);
-        return;
-    }
+    if (!modPaths.count) return YES;
+    if (!IsRealDirectory(self.modsStorageRoot) || !IsRealDirectory(self.modsDirURL)) return NO;
 
     const char **cDirs = calloc(modPaths.count, sizeof(char *));
+    if (!cDirs) return NO;
     for (NSUInteger i = 0; i < modPaths.count; i++) {
         cDirs[i] = modPaths[i].fileSystemRepresentation;
     }
-    mod_vfs_configure(self.gameRoot.fileSystemRepresentation, cDirs, modPaths.count);
+    BOOL mounted = mod_vfs_configure(self.gameRoot.fileSystemRepresentation, cDirs, modPaths.count);
     free(cDirs);
-
-    NSMutableArray<NSString *> *enabledPlugins = [NSMutableArray array];
-    for (FNVPluginEntry *pe in self.mutablePlugins) {
-        if (pe.enabled) [enabledPlugins addObject:pe.filename];
+    if (!mounted) {
+        fprintf(stderr, "[mods] Failed to index enabled mods. Check storage and installed folders.\n");
+        return NO;
     }
-    if (enabledPlugins.count > 0) {
-        const char **cPlugins = calloc(enabledPlugins.count, sizeof(char *));
-        for (NSUInteger i = 0; i < enabledPlugins.count; i++) {
-            cPlugins[i] = enabledPlugins[i].UTF8String;
+
+    NSUInteger count = self.enabledPluginCount;
+    if (count) {
+        const char **cPlugins = calloc(count, sizeof(char *));
+        if (!cPlugins) {
+            mod_vfs_reset();
+            return NO;
         }
-        mod_vfs_set_plugin_order(cPlugins, enabledPlugins.count);
+        NSUInteger idx = 0;
+        for (FNVPluginEntry *pe in self.mutablePlugins) {
+            if (pe.enabled) cPlugins[idx++] = pe.filename.UTF8String;
+        }
+        mod_vfs_set_plugin_order(cPlugins, idx);
         free(cPlugins);
     }
+    return YES;
 }
 
 static BOOL DirectoryHasSKSEScriptPex(NSURL *dataRootURL) {
@@ -986,6 +1152,7 @@ static BOOL DirectoryHasSKSEScriptPex(NSURL *dataRootURL) {
         // Keep a flat Scripts/<name>.pex layout matching SKSE 1.7.3's Data/Scripts/ directory.
         return [@"Scripts/" stringByAppendingString:tail];
     }
+                requiredFiles:@[@"Scripts/SKSE.pex"]
                      progress:progress
                    completion:^(FNVModEntry * _Nullable mod, NSError * _Nullable error) {
         if (!mod || error) {
@@ -1030,28 +1197,12 @@ static BOOL DirectoryHasSKSEScriptPex(NSURL *dataRootURL) {
 
 - (BOOL)hasLatestSKSEPluginPackInstalled {
     NSString *wantVer = [self.class bundledSKSEPluginPackVersion];
-    NSFileManager *fm = NSFileManager.defaultManager;
     for (FNVModEntry *m in self.mutableMods) {
         if (!m.enabled) continue;
         if (![m.name isEqualToString:@"SKSE Native Plugin Pack"]) continue;
         if (![m.version isEqualToString:wantVer]) continue;
         NSURL *dir = [self modFolderURLForEntry:m];
-        if ([fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"FISS.esp"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/ConsoleUtil.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/FISSFactory.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/MfgConsoleFunc.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/PapyrusUtil.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/StorageUtil.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/JsonUtil.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/MiscUtil.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/ActorUtil.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/JContainers.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/JValue.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/JMap.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/JArray.pex"].path] &&
-            [fm fileExistsAtPath:[dir URLByAppendingPathComponent:@"Scripts/JDB.pex"].path]) {
-            return YES;
-        }
+        if (PackageHasFiles(dir, NativePackFiles())) return YES;
     }
     return NO;
 }
@@ -1092,6 +1243,7 @@ static BOOL DirectoryHasSKSEScriptPex(NSURL *dataRootURL) {
         if (!norm.length || [norm containsString:@".."]) return nil;
         return norm;
     }
+                requiredFiles:NativePackFiles()
                      progress:nil
                    completion:^(FNVModEntry * _Nullable mod, NSError * _Nullable error) {
         if (!mod || error) {

@@ -44,6 +44,11 @@ def main():
         with zipfile.ZipFile(tdir / 'evil_traversal.zip', 'w') as zf:
             zf.writestr('../evil.txt', b'pwned')
 
+        corrupt = tdir / 'corrupt_crc.zip'
+        with zipfile.ZipFile(corrupt, 'w', compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr('Notes.txt', b'ORIGINAL')
+        corrupt.write_bytes(corrupt.read_bytes().replace(b'ORIGINAL', b'MODIFIED'))
+
         # 2. Smart-root wrapped archive
         with zipfile.ZipFile(tdir / 'mod_wrapped.zip', 'w') as zf:
             zf.writestr('CoolMod v1.0/Data/CoolMod.esp', build_tes4_plugin(masters=['Skyrim.esm']))
@@ -110,6 +115,8 @@ def main():
             zf.writestr('01 Light/textures/ui.dds', b'LIGHT')
             zf.writestr('02 Dark/textures/ui.dds', b'DARK')
             zf.writestr('03 Patch/textures/bonus.dds', b'BONUS')
+            # Lower priority file is deliberately later in the ZIP.
+            zf.writestr('00 Core/Textures/UI.dds', b'CORE')
 
         # 4. Mod A + Mod B (priority override & master dependency)
         with zipfile.ZipFile(tdir / 'mod_a.zip', 'w') as zf:
@@ -125,6 +132,8 @@ def main():
             zf.writestr('SSEMod.esp', build_tes4_plugin(form_version=44, masters=['Skyrim.esm']))
             zf.writestr('SKSE/Plugins/ExamplePlugin.dll', b'MZ')
 
+        with zipfile.ZipFile(tdir / 'incomplete.zip', 'w') as archive:
+            archive.writestr('Scripts/Helper.pex', b'synthetic')
         # 6. Synthetic official SKSE 1.7.3 package (exe + dll + Data/Scripts/*.pex + .psc)
         with zipfile.ZipFile(tdir / 'skse_1_07_03.zip', 'w') as zf:
             zf.writestr('skse_1_07_03/skse_loader.exe', b'MZ')

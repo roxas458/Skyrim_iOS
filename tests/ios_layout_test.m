@@ -1142,6 +1142,46 @@ static void TestNoGestures(void) {
     CHECK((Find("sprint")->modes & FNVModePlay)==FNVModePlay, "sprint unavailable during exploration");
     CHECK(Find("interact")->mask==0x1000 && Find("interact")->modes==FNVModeDrawn, "separate interaction mapping");
     CHECK(Find("favorites")->mask==0x0001, "favorites mapping");
+    [v setNeedsLayout]; [v layoutIfNeeded];
+    FNVPlacement sprint = FNVLayoutResolve(Find("sprint"), FNVLayoutSetPlay, StickSpace(b, in, 1.0, 62));
+    FakeTouch *toggle = Down(v, sprint.center.x, sprint.center.y);
+    CHECK(g_padMask == 0x0100 && g_padDown, "sprint did not latch");
+    [v touchesCancelled:[NSSet setWithObject:toggle] withEvent:nil];
+    CHECK(g_padMask == 0x0100 && !g_padDown, "cancelled sprint stayed latched");
+    toggle = Down(v, sprint.center.x, sprint.center.y);
+    Up(v, toggle);
+    CHECK(g_padMask == 0x0100 && g_padDown, "normal sprint lift lost latch");
+    [v resetTouches];
+    CHECK(!g_padDown, "reset did not clear sprint latch");
+
+    __block float lookX = 0, lookY = 0;
+    v.lookChanged = ^(float x, float y) { lookX = x; lookY = y; };
+    for (int swipe = 0; swipe < 2; ++swipe) {
+        v.swipeCamera = swipe;
+        CGFloat x = pp.center.x + 15, y = pp.center.y;
+        FakeTouch *held = Down(v, x, y);
+        Move(v, held, x+2, y);
+        CHECK(!lookX && !lookY, "off-centre action jitter turned camera");
+        Move(v, held, x+30, y);
+        CHECK(lookX > 0 && !lookY, "deliberate action drag did not turn");
+        FakeTouch *freeLook = Down(v, 800, 250);
+        CHECK(!lookX && !lookY, "free look inherited a drag");
+        Move(v, held, x-40, y);
+        Up(v, freeLook);
+        Move(v, held, x-41, y);
+        CHECK(!lookX && !lookY, "handoff replayed travel from the other contact");
+        Move(v, held, x-55, y);
+        CHECK(lookX < 0 && !lookY, "action could not regain camera");
+        Up(v, held);
+        CHECK(!lookX && !lookY, "released drag failed to centre");
+    }
+    [v setValue:@(FNVModeMenu) forKey:@"_gameMode"];
+    [v setNeedsLayout]; [v layoutIfNeeded];
+    FNVPlacement accept = FNVLayoutResolve(Find("primary"), FNVLayoutSetMenu, StickSpace(b, in, 1.0, 62));
+    FakeTouch *menu = Down(v, accept.center.x, accept.center.y);
+    Move(v, menu, accept.center.x + 30, accept.center.y);
+    CHECK(g_padMask == 0x1000 && g_padDown && !lookX && !lookY, "menu Accept steered the camera");
+    Up(v, menu);
     [st resetAll];
 }
 
@@ -1458,6 +1498,13 @@ static void TestSettingsAndIni(void) {
     FNVSettings *s = FNVSettings.shared;
     // Defaults equal what FNVApp used to hard-code and what the overlay starts with.
     CHECK(s.renderScalePct == 65 && s.upscaler == 1 && s.antiAliasing == 0, "graphics defaults");
+    CHECK(s.fpsLimit == 60, "FPS limit default");
+    s.fpsLimit = 30;
+    CHECK([FNVSettings new].fpsLimit == 30 && fnv_graphics_snapshot().fps_limit == 30, "FPS limit persistence/live");
+    s.fpsLimit = 45;
+    CHECK(s.fpsLimit == 30, "unsupported FPS limit accepted");
+    [ud setObject:@120 forKey:@"fnv.settings.fpsLimit"];
+    CHECK([FNVSettings new].fpsLimit == 60, "invalid saved FPS limit");
     CHECK(s.controlScale == 1.0 && s.controlOpacity == 1.0 && s.lookGain == 1.0 && s.movementRadius == 62.0, "control defaults");
     CHECK(s.swipeCamera && NEAR(s.movementDeadZone,0.08), "new camera defaults");
     CHECK(s.hapticLevel==1,"default haptics");
@@ -1493,6 +1540,7 @@ static void TestSettingsAndIni(void) {
 
     // Restart tracking: the launch value is what ConfigureDisplay ran with.
     [s resetGraphicsSettings]; [s resetControlSettings];
+    CHECK(s.fpsLimit == 60 && fnv_graphics_snapshot().fps_limit == 60, "FPS reset");
     NSString *dir = NSTemporaryDirectory();
     NSString *ini = [dir stringByAppendingPathComponent:@"ios_layout_test_prefs.ini"];
     NSString *bak = [ini stringByAppendingString:@".before-ios-settings"];
@@ -1786,7 +1834,7 @@ static void TestIniPrimitives(void) {
 static void RunGraphicsSuite(NSString *label, NSString *realRoot) {
     NSString *defaults = realRoot
         ? [Slurp([realRoot stringByAppendingPathComponent:@"Skyrim/SkyrimPrefs.ini"]) copy] : DefaultPrefsText();
-    NSArray<NSString *> *names = @[@"Low", @"Medium", @"High", @"Very High"];
+    NSArray<NSString *> *names = @[@"Low", @"Medium", @"High", @"Ultra"];
 
     // ---- the files are found, case-insensitively, and absence is said in words
     Fixture f = MakeFixture(realRoot, defaults);
@@ -2464,9 +2512,12 @@ static void TestSettingsScreen(void) {
         CHECK(CellTitled(t, title) != nil, "no row '%s'", title.UTF8String);
     CHECK([Text(CellTitled(t, @"Anisotropic filtering"), @"valueLabel") isEqualToString:@"8×"], "anisotropy label");
     CHECK([Text(CellTitled(t, @"Draw distance"), @"valueLabel") isEqualToString:@"High"], "draw distance label");
-    // Render scale stays on the launcher screen, and no longer presents itself as the big lever.
-    CHECK([Text(CellTitled(t, @"Render scale"), @"noteLabel") containsString:@"buys little speed"], "render scale note: %s",
-          Text(CellTitled(t, @"Render scale"), @"noteLabel").UTF8String);
+    // At 65% the row should report both resolutions and explain when the choice takes effect.
+    NSString *scaleNote = Text(CellTitled(t, @"Render scale"), @"noteLabel");
+    CHECK([scaleNote hasPrefix:@"1534 × 1066, scaled to 2360 × 1640. "] &&
+          [scaleNote containsString:@"Applies when you tap Play"] &&
+          [scaleNote containsString:@"reduce pixel workload"] &&
+          [scaleNote containsString:@"soften fine details"], "render scale note: %s", scaleNote.UTF8String);
     CheckNoCrashTalk("High", AllStrings(t));
 
     // A finger on Low while High is in effect: a clean switch, so it is applied at once, with nothing asked.
@@ -2574,11 +2625,23 @@ static void TestSettingsScreen(void) {
     // In-game mode: live settings only (Upscaler, Anti-aliasing, On-screen controls, Layout, Reset Settings to Defaults).
     // Verify Reset Settings to Defaults resets live rendering and controls, leaving renderScalePct and SkyrimPrefs.ini untouched.
     FNVSettings *settings = FNVSettings.shared;
+    UITableView *performance = OpenScreen([[AlertCapturingScreen alloc] initWithMode:FNVSettingsModePerformance]);
+    CHECK([gScreen.title isEqualToString:@"Performance"] && CellTitled(performance, @"FPS limit") &&
+          CellTitled(performance, @"Render scale") && !CellTitled(performance, @"Quality preset") &&
+          ![SectionTitles(performance) containsObject:@"Steam Cloud"], "Performance screen");
+    Tap(CellTitled(performance, @"FPS limit"), 0);
+    CHECK(settings.fpsLimit == 30 && fnv_graphics_snapshot().fps_limit == 30, "Performance battery cap");
+    CHECK([[NSData dataWithContentsOfFile:f.prefs] isEqualToData:graphicsNow], "Performance changed INI");
     settings.renderScalePct = 85;
     settings.upscaler = 0;
     settings.antiAliasing = 1;
     settings.controlScale = 1.4;
     UITableView *inGame = OpenScreen([[AlertCapturingScreen alloc] initWithMode:FNVSettingsModeInGame]);
+    CHECK([[CellTitled(inGame, @"FPS limit") valueForKey:@"segments"] selectedSegmentIndex] == 0,
+          "in-game settings did not pick up Battery");
+    Tap(CellTitled(inGame, @"FPS limit"), 1);
+    CHECK(settings.fpsLimit == 60 && fnv_graphics_snapshot().fps_limit == 60, "in-game performance cap");
+    Tap(CellTitled(inGame, @"FPS limit"), 0);
     NSArray<NSString *> *inGameSections = SectionTitles(inGame);
     CHECK(([inGameSections containsObject:@"Rendering"] && [inGameSections containsObject:@"On-screen controls"] &&
            [inGameSections containsObject:@"Layout"]),
@@ -2602,7 +2665,7 @@ static void TestSettingsScreen(void) {
     CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Reset settings?"], "in-game reset did not ask");
     CheckAlertNoCrashTalk("in-game reset", gAlert);
     Press(gAlert, @"Reset");
-    CHECK(settings.upscaler == 1 && settings.antiAliasing == 0 && NEAR(settings.controlScale, 1.0),
+    CHECK(settings.fpsLimit == 60 && settings.upscaler == 1 && settings.antiAliasing == 0 && NEAR(settings.controlScale, 1.0),
           "in-game reset did not reset live rendering and controls");
     CHECK(settings.renderScalePct == 85 && [[NSData dataWithContentsOfFile:f.prefs] isEqualToData:graphicsNow],
           "in-game reset touched render scale or SkyrimPrefs.ini");
@@ -2635,7 +2698,7 @@ static void TestSettingsScreen(void) {
     [NSFileManager.defaultManager removeItemAtPath:gone error:NULL];
     gAlert = nil;
     Tap(CellTitled(t, @"Quality preset"), 3);
-    CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Apply Very High?"], "choosing Very High over the shipped default did not ask");
+    CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Apply Ultra?"], "choosing Ultra over the shipped default did not ask");
     Press(gAlert, @"Apply");                                               // the file is gone, so the write fails
     CHECK(gAlert != nil && [gAlert.title isEqualToString:@"Could not save"], "a failed write did not say so (alert %s)", gAlert.title.UTF8String);
     CheckAlertNoCrashTalk("could not save", gAlert);

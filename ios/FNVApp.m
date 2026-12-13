@@ -14,6 +14,7 @@
 #ifndef FNV_PROBE
 #import "FNVLauncherViewController.h"
 #import "FNVSteamCloud.h"
+#import "FNVSaveManagerViewController.h"
 #import "FNVModManager.h"
 #import "FNVModOrganizerViewController.h"
 #endif
@@ -60,7 +61,7 @@ static void FNVApplyEnvFile(NSURL *docs) {
             continue;
         }
         setenv(key.UTF8String, value.UTF8String, 1);
-        fprintf(stderr, "[env] %s=%s\n", key.UTF8String, value.UTF8String);
+        fprintf(stderr, "[env] applied %s\n", key.UTF8String);
     }
 }
 
@@ -146,7 +147,6 @@ static void FNVPrepareGameDirectory(NSURL *root) {
 
     FNVModManager *modMgr = [FNVModManager shared];
     [modMgr configureWithGameRoot:root];
-    [modMgr syncPluginsTxtAndIni];
 
     NSString *myGamesDir = [userDir.path stringByAppendingPathComponent:@"My Games/Skyrim"];
     [fm createDirectoryAtPath:myGamesDir withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -160,6 +160,7 @@ static void FNVPrepareGameDirectory(NSURL *root) {
         NSString *defaultIni = [root URLByAppendingPathComponent:@"Skyrim_default.ini"].path;
         if ([fm fileExistsAtPath:defaultIni]) [fm copyItemAtPath:defaultIni toPath:skyrimIni error:NULL];
     }
+    [modMgr syncPluginsTxtAndIni];
     NSString *savesDir = [myGamesDir stringByAppendingPathComponent:@"Saves"];
     [fm createDirectoryAtPath:savesDir withIntermediateDirectories:YES attributes:nil error:NULL];
     [[FNVSteamCloud shared] configureWithGameRoot:root];
@@ -452,14 +453,17 @@ static void publishGamepad(GCExtendedGamepad *pad) {
         fprintf(stderr, "[launcher] cannot enter the game directory\n");
         return NO;
     }
+    FNVPrepareGameDirectory(root);
+    if (![[FNVModManager shared] applyToVFS]) {
+        fprintf(stderr, "[launcher] could not mount all enabled mods\n");
+        return NO;
+    }
+    [FNVSteamCloud shared].gameRunning = YES;
     self.gameStarted = YES;
     [self installGameViewControllerAnimated:(self.window.rootViewController != nil)];
     setenv("SKYRIM_ROOT", root.fileSystemRepresentation, 1);
     setenv("FNV_ROOT", root.fileSystemRepresentation, 1);
     fnv_use_analog(1);
-
-    FNVPrepareGameDirectory(root);
-    [[FNVModManager shared] applyToVFS];
 
     NSString *prefs = FNVPrefsPathForGameRoot(root);
     FNVSettingsConfigureDisplay(self.nativeSize, prefs, root.path);
@@ -502,21 +506,35 @@ static void publishGamepad(GCExtendedGamepad *pad) {
     if (self.gameStarted || ![launcher isKindOfClass:FNVLauncherViewController.class] ||
         !launcher.view.userInteractionEnabled) return;
     launcher.view.userInteractionEnabled = NO;
+    UIButtonConfiguration *progress = launcher.playButton.configuration;
+    progress.showsActivityIndicator = YES;
+    launcher.playButton.configuration = progress;
     NSURL *root = self.gameRoot;
     NSString *expected = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FNVExecutableSHA256"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         FNVLauncherGameState state = FNVLauncherInspectGameRoot(root, expected, NULL);
+        if (state == FNVLauncherGameStateReady) {
+            // Stop new downloads and drain any local replacement before the guest can save.
+            [FNVSteamCloud shared].gameRunning = YES;
+            FNVBackupLatestSave(root);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             launcher.view.userInteractionEnabled = YES;
-            if (self.gameStarted || launcher != self.window.rootViewController) return;
+            progress.showsActivityIndicator = NO;
+            launcher.playButton.configuration = progress;
+            if (self.gameStarted) return;
+            if (launcher != self.window.rootViewController || launcher.presentedViewController) {
+                [FNVSteamCloud shared].gameRunning = NO;
+                return;
+            }
             if (state != FNVLauncherGameStateReady) {
                 [launcher refreshGameState];
                 return;
             }
-            if (launcher.presentedViewController) return;
             if (![self startValidatedGame]) {
+                [FNVSteamCloud shared].gameRunning = NO;
                 UIAlertController *error = [UIAlertController alertControllerWithTitle:@"Could not open Skyrim"
-                    message:@"Check that the Skyrim folder is available on this device and try again."
+                    message:@"Check the Skyrim folder and enabled mods. See Documents/fnv.log for details."
                     preferredStyle:UIAlertControllerStyleAlert];
                 [error addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
                 [launcher presentViewController:error animated:YES completion:nil];
@@ -548,9 +566,10 @@ static void publishGamepad(GCExtendedGamepad *pad) {
     BOOL callTrace = [traceValue respondsToSelector:@selector(boolValue)] && [traceValue boolValue];
     fprintf(stderr, "[build] source=%s version=%s call_trace=%d opt=%s\n",
             revision.UTF8String, buildVersion.UTF8String, (int)callTrace, optimization.UTF8String);
-    CGSize native=UIScreen.mainScreen.nativeBounds.size;
+    CGSize native = windowScene.screen.nativeBounds.size;
     self.nativeSize = native;
     fnv_display_configure((unsigned)native.width,(unsigned)native.height);
+    fnv_display_set_refresh((int)windowScene.screen.maximumFramesPerSecond);
 
 #ifdef FNV_PROBE
     self.gameStarted = YES;
@@ -596,7 +615,7 @@ static void publishGamepad(GCExtendedGamepad *pad) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
         FNVPrepareGameDirectory(readyRoot);
-        [[FNVModManager shared] applyToVFS];
+        // Mount once after the final mod selection at Play.
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!s.gameStarted) [[FNVSteamCloud shared] syncNowWithCompletion:nil];
         });
@@ -612,6 +631,9 @@ static void publishGamepad(GCExtendedGamepad *pad) {
     self.acceptsPad = NO;
     [self updateController];
     if (self.gameStarted) {
+        if ([self.window.rootViewController isKindOfClass:GameViewController.class]) {
+            [((GameViewController *)self.window.rootViewController).held removeAllObjects];
+        }
         [self.touch resetTouches];
 #ifndef FNV_PROBE
         fnv_media_active(0);
@@ -730,7 +752,7 @@ static int runHeadlessCatalyst(void) {
     setActive(YES);
 
     FNVPrepareGameDirectory(root);
-    [[FNVModManager shared] applyToVFS];
+    if (![[FNVModManager shared] applyToVFS]) return 4;
 
     NSString *prefs = FNVPrefsPathForGameRoot(root);
     FNVSettingsConfigureDisplay(headlessSize, prefs, root.path);

@@ -4,6 +4,7 @@
 typedef NS_ENUM(NSInteger, FNVSettingsMode) {
     FNVSettingsModeInGame   = 0,
     FNVSettingsModeLauncher = 1,
+    FNVSettingsModePerformance = 2, // before Play, without INI presets or Steam actions
 };
 
 // The settings screen. Present it inside a UINavigationController as a form sheet: on the

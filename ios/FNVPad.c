@@ -39,6 +39,7 @@ static uint64_t now_ns(void) {
 }
 
 static int16_t axis(float v) {
+    if (!isfinite(v)) return 0;
     return (int16_t)lroundf(fmaxf(-1, fminf(1, v)) * 32767);
 }
 
@@ -85,22 +86,28 @@ int fnv_analog_enabled(void) {
     return enabled;
 }
 
+// Reject small centre drift before comparing packets. This is a noise
+// floor of 1/32 full travel, independent of the touch movement dead zone.
+static void filter_stick(int16_t *sx, int16_t *sy) {
+    int32_t dx = *sx, dy = *sy;
+    uint32_t radius2 = (uint32_t)(dx * dx) + (uint32_t)(dy * dy);
+    if (radius2 <= 1024u * 1024u) *sx = *sy = 0;
+}
+
 void fnv_pad_physical_state(const FNVPadState *state, int is_connected) {
-    pthread_mutex_lock(&lock);
-    connected = !!is_connected;
-    if (connected && state) {
-        // Compare everything except the incoming packet counter.
-        if (memcmp((const char *)state + 4, (const char *)&physical + 4,
-                   sizeof(FNVPadState) - 4) != 0) {
-            uint32_t next_pkt = physical.packet + 1;
-            physical = *state;
-            physical.packet = next_pkt;
-        }
-    } else {
-        uint32_t next_pkt = physical.packet + 1;
-        memset(&physical, 0, sizeof physical);
-        physical.packet = next_pkt;
+    FNVPadState next = {0};
+    if (is_connected && state) {
+        next = *state;
+        filter_stick(&next.lx, &next.ly);
+        filter_stick(&next.rx, &next.ry);
     }
+    pthread_mutex_lock(&lock);
+    next.packet = physical.packet; // the controller's packet number is independent
+    if (connected != !!is_connected || memcmp(&next, &physical, sizeof next) != 0) {
+        ++next.packet;
+        physical = next;
+    }
+    connected = !!is_connected;
     pthread_mutex_unlock(&lock);
 }
 
@@ -133,10 +140,14 @@ void fnv_pad_snapshot(FNVPadState *state) {
     if (pulses) ++packet; // next poll sees the release and a new packet
     out.left_trigger  = triggers[0] > physical.left_trigger  ? triggers[0] : physical.left_trigger;
     out.right_trigger = triggers[1] > physical.right_trigger ? triggers[1] : physical.right_trigger;
-    out.lx = physical.lx ? physical.lx : x;
-    out.ly = physical.ly ? physical.ly : y;
-    out.rx = physical.rx ? physical.rx : look_x;
-    out.ry = physical.ry ? physical.ry : look_y;
+    // Choose a whole vector per stick. An intentional zero on one physical
+    // axis must never pick up movement from a finger on the other source.
+    int left = physical.lx || physical.ly;
+    int right = physical.rx || physical.ry;
+    out.lx = left ? physical.lx : x;
+    out.ly = left ? physical.ly : y;
+    out.rx = right ? physical.rx : look_x;
+    out.ry = right ? physical.ry : look_y;
     *state = out;
     pthread_mutex_unlock(&lock);
 }

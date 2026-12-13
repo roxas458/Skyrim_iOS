@@ -32,7 +32,7 @@ UIImage * _Nullable FNVQRCodeImageForString(NSString *content, CGFloat dimension
                  prepareCallback:(void (^ _Nullable)(NSURL *gameRoot))prepareCallback
                     playCallback:(void (^)(void))playCallback;
 
-// Exposed for testing/refreshing state transitions without recreating the controller.
+// Recheck asynchronously. The ready menu stays unavailable until inspection completes.
 - (void)refreshGameState;
 
 @end

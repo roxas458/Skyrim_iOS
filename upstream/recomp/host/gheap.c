@@ -99,8 +99,10 @@ static void free_block_check(uint32_t p,uint32_t kind){
 static int cls(uint32_t n) { int c = 0; uint32_t s = 16; while (s < n && c < NCLASS - 1) { s <<= 1; c++; } return c; }
 static uint32_t csize(int c) { return 16u << c; }
 
-static uint32_t bump(uint32_t n) {
-    uint64_t p=((uint64_t)brk_+15)&~15ull;
+// Only commit the new high-water mark once the entire aligned request fits.
+static uint32_t bump(uint32_t n, uint32_t alignment) {
+    uint64_t mask = alignment - 1;
+    uint64_t p = ((uint64_t)brk_ + mask) & ~mask;
     for(;;){
         int moved=0;
         for(unsigned i=0;i<fixed_count;i++)if(p<fixed_ranges[i].hi&&fixed_ranges[i].lo<p+n){
@@ -109,20 +111,22 @@ static uint32_t bump(uint32_t n) {
         }
         if(!moved)break;
     }
-    if(p+n>HEAP_HI){fprintf(stderr,"[gheap] out of guest memory after address reservations\n");abort();}
+    if (p + n > HEAP_HI) return 0;
     brk_=(uint32_t)(p+n);return (uint32_t)p;
 }
 
 static uint32_t gmalloc_u(uint32_t size) {
     if (size == 0) size = 1;
     if (size > csize(NCLASS - 1) - HDR) {        // huge: dedicated pages, class = -1
-        uint32_t need = ((size + HDR) + 0xFFF) & ~0xFFFu;
+        uint64_t rounded = ((uint64_t)size + HDR + 0xFFF) & ~0xFFFull;
+        if (rounded > HEAP_HI - HEAP_LO) return 0;
+        uint32_t need = (uint32_t)rounded;
         // best fit among freed huge blocks no more than 2x the request
         uint32_t *link = &hugelist, *best_link = NULL, best = 0;
         for (uint32_t q = hugelist; q; link = (uint32_t *)(void *)(MEM + q + 8), q = G32(q + 8)) {
             free_block_check(q,0xFFFFFFFFu);
             uint32_t cap = G32(q + 12);
-            if (cap >= need && cap <= 2 * need && (!best || cap < G32(best + 12))) { best = q; best_link = link; }
+            if (cap >= need && cap <= 2ull * need && (!best || cap < G32(best + 12))) { best = q; best_link = link; }
         }
         if (best) {
             *best_link = G32(best + 8);
@@ -131,7 +135,8 @@ static uint32_t gmalloc_u(uint32_t size) {
             st_live += size; st_huge_freed -= G32(best + 12);
             return allocation_record(best+HDR,size,G32(best+12)-HDR,0xFFFFFFFFu);
         }
-        uint32_t p = bump(need);
+        uint32_t p = bump(need, 16);
+        if (!p) return 0;
         st_bump_huge += need; st_live += size;
         P32(p, size); P32(p + 4, 0xFFFFFFFFu); P32(p + 12, need);
         return allocation_record(p+HDR,size,need-HDR,0xFFFFFFFFu);
@@ -139,7 +144,12 @@ static uint32_t gmalloc_u(uint32_t size) {
     int c = cls(size + HDR);
     uint32_t p = freelist[c], recycled = 1;
     if (p) { free_block_check(p,(uint32_t)c);freelist[c] = G32(p + 8); }
-    else { p = bump(csize(c)); st_bump_class += csize(c); recycled = 0; }
+    else {
+        p = bump(csize(c), 16);
+        if (!p) return 0;
+        st_bump_class += csize(c);
+        recycled = 0;
+    }
     st_live += csize(c);
     if (recycled) { memset(MEM + p + HDR, 0, size); st_zero_needed += size; }
     else st_zero_skipped += size;
@@ -174,10 +184,19 @@ uint32_t gsize(uint32_t q) { L;uint32_t n=gsize_u(q);UL;return n; }
 
 static uint32_t grealloc_u(uint32_t q, uint32_t size) {
     if (!q) return gmalloc_u(size);
-    uint32_t old = gsize_u(q);
-    uint32_t c = G32(q - HDR + 4);
-    if (c != 0xFFFFFFFFu && (uint64_t)size + HDR <= csize((int)c)) { P32(q-HDR,size);Allocation *a=allocation_find(q,0);a->size=size;allocation_guard(a);return q; }
+    Allocation *a = allocation_check(q);
+    uint32_t old = a->size;
+    if (size <= a->capacity && (a->kind != 0xFFFFFFFFu || size >= a->capacity / 2)) {
+        // Growing into slack must not expose the previous guard bytes to HEAP_ZERO_MEMORY.
+        if (size > old) memset(MEM + q + old, 0, size - old);
+        if (a->kind == 0xFFFFFFFFu) st_live = st_live - old + size;
+        P32(q - HDR, size);
+        a->size = size;
+        allocation_guard(a);
+        return q;
+    }
     uint32_t n = gmalloc_u(size);
+    if (!n) return 0;  // failed realloc preserves ownership and contents
     memcpy(MEM + n, MEM + q, old < size ? old : size);
     gfree_u(q);
     return n;
@@ -192,18 +211,35 @@ static uint32_t grealloc_u(uint32_t q, uint32_t size) {
 // the one run that survived gave 3532 ms of hitches against 3761 without it -- inside the noise,
 // for 364 MiB more resident memory. Not worth the machinery.
 
-static uint32_t gpages_u(uint32_t size) {
-    brk_ = (brk_ + 0xFFFFu) & ~0xFFFFu;
-    uint32_t p = bump((size + 0xFFF) & ~0xFFFu);
-    st_bump_pages += (size + 0xFFF) & ~0xFFFu;
-    st_zero_skipped += size;              // fresh from the bump pointer: already zero, not resident
+// These entry points implement Win32 allocation failure without ever handing a
+// null guest address to internal callers that immediately write through it.
+uint32_t gheap_try_pages(uint32_t size) {
+    uint64_t rounded = ((uint64_t)size + 0xFFF) & ~0xFFFull;
+    if (!size || rounded > HEAP_HI - HEAP_LO) return 0;
+    L;
+    uint32_t p = bump((uint32_t)rounded, 0x10000);
+    if (p) {
+        st_bump_pages += rounded;
+        st_zero_skipped += size;
+    }
+    UL;
     return p;
 }
 
-uint32_t gmalloc(uint32_t size) { L; uint32_t r = gmalloc_u(size); UL; return r; }
+uint32_t gheap_try_alloc(uint32_t size) { L; uint32_t r = gmalloc_u(size); UL; return r; }
+uint32_t gheap_try_realloc(uint32_t q, uint32_t size) { L; uint32_t r = grealloc_u(q, size); UL; return r; }
+
+static uint32_t required_address(uint32_t p, uint32_t size) {
+    if (!p) {
+        fprintf(stderr, "[gheap] out of guest memory for required allocation (%u bytes)\n", size);
+        abort();
+    }
+    return p;
+}
+uint32_t gmalloc(uint32_t size) { return required_address(gheap_try_alloc(size), size); }
 void gfree(uint32_t q) { L; gfree_u(q); UL; }
-uint32_t grealloc(uint32_t q, uint32_t size) { L; uint32_t r = grealloc_u(q, size); UL; return r; }
-uint32_t gpages(uint32_t size) { L; uint32_t r = gpages_u(size); UL; return r; }
+uint32_t grealloc(uint32_t q, uint32_t size) { return required_address(gheap_try_realloc(q, size), size); }
+uint32_t gpages(uint32_t size) { return required_address(gheap_try_pages(size), size); }
 
 // For the slow-frame report: bytes taken from the bump pointer, and bytes zeroed / not zeroed.
 void gheap_counters(uint64_t *bumped, uint64_t *zeroed, uint64_t *skipped) {

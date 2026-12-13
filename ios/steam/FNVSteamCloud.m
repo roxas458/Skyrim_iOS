@@ -4,6 +4,13 @@
 #import "FNVSteamChunk.h"
 #import "FNVProtobuf.h"
 #import "../FNVSettings.h"
+#import "../FNVSaveManagerViewController.h"
+#import "../FNVSaveStore.h"
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <UIKit/UIKit.h>
 
@@ -43,7 +50,8 @@ static NSString *BaseFilename(NSString *path) {
 }
 
 static BOOL IsEssFile(NSString *name) {
-    return name.length > 0 && [name.lowercaseString hasSuffix:@".ess"];
+    return name.length && [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding] == strlen(name.UTF8String) &&
+           fnv_save_name(name.UTF8String);
 }
 
 static BOOL IsAutoOrQuickSave(NSString *basename) {
@@ -154,7 +162,8 @@ NSArray<FNVSteamCloudFile *> *FNVSteamCloudParseChangelistResponse(NSData *proto
     while (fnv_pb_next(&r, &f)) {
         if (f.field == 4 && f.wire_type == FNV_PB_WIRE_BYTES) {
             NSString *p = [[NSString alloc] initWithBytes:f.bytes length:f.bytes_len encoding:NSUTF8StringEncoding];
-            [prefixes addObject:(p ?: @"")];
+            if (!p) return nil;
+            [prefixes addObject:p];
         } else if (f.field == 2 && f.wire_type == FNV_PB_WIRE_BYTES) {
             NSString *fname = nil;
             NSData *sha = nil;
@@ -198,20 +207,20 @@ NSArray<FNVSteamCloudFile *> *FNVSteamCloudParseChangelistResponse(NSData *proto
                     break;
                 }
             }
-            if (fname.length > 0) {
-                [rawEntries addObject:@{
-                    @"name": fname,
-                    @"sha": sha ?: [NSData data],
-                    @"ts": @(ts),
-                    @"sz": @(rawSz),
-                    @"state": @(pstate),
-                    @"hasPidx": @(hasPidx),
-                    @"pidx": @(pidx),
-                }];
-            }
+            if (fr.error || !fname.length) return nil;
+            [rawEntries addObject:@{
+                @"name": fname,
+                @"sha": sha ?: [NSData data],
+                @"ts": @(ts),
+                @"sz": @(rawSz),
+                @"state": @(pstate),
+                @"hasPidx": @(hasPidx),
+                @"pidx": @(pidx),
+            }];
         }
     }
 
+    if (r.error) return nil; // A partial inventory must never be treated as an empty cloud.
     NSMutableArray<FNVSteamCloudFile *> *out = [NSMutableArray arrayWithCapacity:rawEntries.count];
     NSString *inferredPrefix = nil;
     for (NSDictionary *d in rawEntries) {
@@ -476,7 +485,12 @@ static NSString *HTTPMethodName(int32_t code) {
         return [NSMutableDictionary dictionary];
     }
     NSDictionary *files = [obj[@"files"] isKindOfClass:NSDictionary.class] ? obj[@"files"] : nil;
-    return files ? [files mutableCopy] : [NSMutableDictionary dictionary];
+    NSMutableDictionary *valid = [NSMutableDictionary dictionary];
+    for (NSString *key in files) {
+        id hash = files[key];
+        if ([hash isKindOfClass:NSString.class] && [hash length] == 40) valid[key] = hash;
+    }
+    return valid;
 }
 
 - (void)saveBaseline:(NSDictionary<NSString *, NSString *> *)files forAccount:(NSString *)accountName {
@@ -619,9 +633,77 @@ static NSString *HTTPMethodName(int32_t code) {
     return key;
 }
 
+// A conflict dialog or network request can outlive the local revision it
+// compared. Recheck that exact revision under the same lock as Save Manager.
+// Never hold this lock over a network request or user interaction.
+- (BOOL)installDownload:(NSData *)payload
+                forFile:(FNVSteamCloudFile *)file
+                 inRoot:(NSURL *)folder
+                planned:(FNVSteamCloudLocalFile *)planned
+                  error:(NSError **)error {
+    if (!IsEssFile(file.basename) ||
+        (planned && (!IsEssFile(planned.basename) || [planned.basename caseInsensitiveCompare:file.basename])) ||
+        !fnv_save_data(payload.bytes, payload.length) ||
+        (file.rawFileSize && file.rawFileSize != payload.length) ||
+        file.sha1.length != CC_SHA1_DIGEST_LENGTH || ![file.sha1 isEqualToData:ComputeDataSHA1(payload)]) {
+        if (error) *error = CloudErr(23, @"Invalid save, size or Steam Cloud checksum");
+        return NO;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *dst = [folder URLByAppendingPathComponent:planned.basename ?: file.basename];
+    NSURL *tmp = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@".cloud-%@.tmp", NSUUID.UUID.UUIDString]];
+    if (![payload writeToURL:tmp options:NSDataWritingWithoutOverwriting error:error]) return NO;
+    if (file.timestamp) {
+        NSDate *mtime = [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)file.timestamp];
+        [fm setAttributes:@{NSFileModificationDate:mtime} ofItemAtPath:tmp.path error:NULL];
+    }
+    NSError *issue = nil;
+    @synchronized (self) {
+        struct stat st;
+        BOOL exists = !lstat(dst.fileSystemRepresentation, &st);
+        int statError = errno;
+        if (self.gameRunning) {
+            issue = CloudErr(36, @"Save downloads deferred until the next launcher sync.");
+        } else if (exists != (planned != nil) || (!exists && statError != ENOENT) ||
+                   (exists && (!S_ISREG(st.st_mode) || ![planned.sha1 isEqualToData:ComputeFileSHA1(dst)]))) {
+            issue = CloudErr(37, @"A local save changed during sync. Please sync again.");
+        } else if (exists && !FNVBackupCloudSave(dst, &issue)) {
+            if (!issue) issue = CloudErr(38, @"Could not back up the local save.");
+        }
+        // Steam transfers ESS only. Keep the old companions in the backup,
+        // never attach their plugin state to a different Cloud revision.
+        NSMutableDictionary<NSURL *, NSURL *> *moved = [NSMutableDictionary dictionary];
+        if (!issue) {
+            for (NSURL *side in FNVSaveCompanions(dst)) {
+                if (lstat(side.fileSystemRepresentation, &st) && errno == ENOENT) continue;
+                if (!exists) {
+                    issue = CloudErr(39, @"An orphaned save companion needs review in Files.");
+                    break;
+                }
+                NSURL *hold = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@".cloud-%@.tmp", NSUUID.UUID.UUIDString]];
+                if (![fm moveItemAtURL:side toURL:hold error:&issue]) break;
+                moved[side] = hold;
+            }
+        }
+        if (!issue) {
+            int rc = exists ? rename(tmp.fileSystemRepresentation, dst.fileSystemRepresentation)
+                            : link(tmp.fileSystemRepresentation, dst.fileSystemRepresentation);
+            if (rc) issue = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        }
+        for (NSURL *side in moved) {
+            if (issue) [fm moveItemAtURL:moved[side] toURL:side error:NULL];
+            else [fm removeItemAtURL:moved[side] error:NULL];
+        }
+    }
+    [fm removeItemAtURL:tmp error:NULL];
+    if (error) *error = issue;
+    return issue == nil;
+}
+
 - (BOOL)downloadCloudFile:(FNVSteamCloudFile *)cf
                    client:(FNVSteamClient *)client
               localDirURL:(NSURL *)localDir
+                  planned:(FNVSteamCloudLocalFile *)planned
              encKeyCache:(NSData * __strong *)encKeyCache
                     error:(NSError **)error {
     FNVPBEncoder enc;
@@ -678,7 +760,11 @@ static NSString *HTTPMethodName(int32_t code) {
         }
     }
 
-    if (explicitDelete) return YES;
+    if (r.error || explicitDelete || (cf.sha1 && ![cf.sha1 isEqualToData:expectedSHA]) ||
+        (cf.rawFileSize && cf.rawFileSize != rawSize)) {
+        if (error) *error = CloudErr(40, @"Steam Cloud changed during sync. Please sync again.");
+        return NO;
+    }
     NSData *payload = [self httpRequestMethod:@"GET" host:urlHost path:urlPath https:useHTTPS headers:headers body:nil error:error];
     if (!payload) return NO;
 
@@ -703,48 +789,29 @@ static NSString *HTTPMethodName(int32_t code) {
         }
     }
 
-    if (expectedSHA.length == CC_SHA1_DIGEST_LENGTH) {
-        NSData *gotSHA = ComputeDataSHA1(payload);
-        if (![gotSHA isEqualToData:expectedSHA]) {
-            if (error) *error = CloudErr(23, [NSString stringWithFormat:@"SHA-1 mismatch for %@", cf.basename]);
-            return NO;
-        }
-    }
-
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSURL *dst = [localDir URLByAppendingPathComponent:cf.basename];
-    NSURL *tmp = [localDir URLByAppendingPathComponent:[NSString stringWithFormat:@".%@.cloudtmp.%u", cf.basename, arc4random()]];
-    NSError *writeErr = nil;
-    if (![payload writeToURL:tmp options:0 error:&writeErr]) {
-        if (error) *error = writeErr;
-        return NO;
-    }
-    NSDate *mtime = ts > 0 ? [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)ts] : [NSDate date];
-    [fm setAttributes:@{NSFileModificationDate: mtime} ofItemAtPath:tmp.path error:NULL];
-    if ([fm fileExistsAtPath:dst.path]) {
-        if (![fm replaceItemAtURL:dst withItemAtURL:tmp backupItemName:nil
-                          options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:&writeErr]) {
-            [fm removeItemAtURL:tmp error:NULL];
-            if (error) *error = writeErr;
-            return NO;
-        }
-    } else if (![fm moveItemAtURL:tmp toURL:dst error:&writeErr]) {
-        [fm removeItemAtURL:tmp error:NULL];
-        if (error) *error = writeErr;
-        return NO;
-    }
-    [fm setAttributes:@{NSFileModificationDate: mtime} ofItemAtPath:dst.path error:NULL];
-    return YES;
+    cf.sha1 = expectedSHA;
+    cf.rawFileSize = rawSize;
+    cf.timestamp = ts;
+    return [self installDownload:payload forFile:cf inRoot:localDir planned:planned error:error];
 }
 
-- (BOOL)uploadLocalFileURL:(NSURL *)localURL
+- (BOOL)uploadLocalFile:(FNVSteamCloudLocalFile *)local
                  cloudPath:(NSString *)cloudPath
                    batchID:(uint64_t)batchID
                     client:(FNVSteamClient *)client
                      error:(NSError **)error {
+    NSURL *localURL = local.fileURL;
+    if (!fnv_save_file(localURL.fileSystemRepresentation)) {
+        if (error) *error = CloudErr(41, @"Unable to read a complete Skyrim 2011 save.");
+        return NO;
+    }
     NSData *raw = [NSData dataWithContentsOfURL:localURL options:0 error:error];
     if (!raw) return NO;
     NSData *sha1 = ComputeDataSHA1(raw);
+    if (raw.length > UINT32_MAX || ![sha1 isEqualToData:local.sha1] || !fnv_save_data(raw.bytes, raw.length)) {
+        if (error) *error = CloudErr(42, @"The local save changed during upload. Please sync again.");
+        return NO;
+    }
     NSDate *mtime = nil;
     [localURL getResourceValue:&mtime forKey:NSURLContentModificationDateKey error:NULL];
     uint64_t ts = mtime ? (uint64_t)MAX(1.0, mtime.timeIntervalSince1970) : (uint64_t)[[NSDate date] timeIntervalSince1970];
@@ -827,7 +894,7 @@ static NSString *HTTPMethodName(int32_t code) {
             @autoreleasepool {
                 NSData *blkBody = blk.explicitBodyData;
                 if (!blkBody && blk.blockLength > 0) {
-                    if (blk.blockOffset + blk.blockLength > raw.length) {
+                    if (blk.blockOffset > raw.length || blk.blockLength > raw.length - blk.blockOffset) {
                         transferOK = NO;
                         transferErr = CloudErr(31, @"Upload block range out of bounds");
                         break;
@@ -860,14 +927,28 @@ static NSString *HTTPMethodName(int32_t code) {
     fnv_pb_free(&commitEnc);
 
     NSError *commitErr = nil;
-    [self callClient:client method:@"Cloud.ClientCommitFileUpload#1" body:commitBody timeout:20.0 error:&commitErr];
+    NSData *commit = [self callClient:client method:@"Cloud.ClientCommitFileUpload#1"
+                                body:commitBody timeout:20.0 error:&commitErr];
 
     if (!transferOK) {
         if (error) *error = transferErr;
         return NO;
     }
-    if (commitErr) {
-        if (error) *error = commitErr;
+    if (!commit) {
+        if (error) *error = commitErr ?: CloudErr(48, @"No upload receipt received.");
+        return NO;
+    }
+    FNVPBReader receipt;
+    fnv_pb_reader_init(&receipt, commit.bytes, commit.length);
+    FNVPBField field;
+    while (fnv_pb_next(&receipt, &field)) {
+        if (field.field == 1 && field.wire_type == FNV_PB_WIRE_VARINT && !field.varint) {
+            if (error) *error = CloudErr(49, @"Steam declined to store the uploaded file.");
+            return NO;
+        }
+    }
+    if (receipt.error) {
+        if (error) *error = CloudErr(50, @"Incomplete upload receipt.");
         return NO;
     }
     return YES;
@@ -934,6 +1015,7 @@ static NSString *HTTPMethodName(int32_t code) {
                     NSString *uploadPrefix = nil;
                     NSArray<FNVSteamCloudFile *> *remoteAll = FNVSteamCloudParseChangelistResponse(clRsp, &uploadPrefix);
 
+                    if (!remoteAll) report.error = CloudErr(43, @"Steam Cloud returned an incomplete file list.");
                     NSMutableDictionary<NSString *, FNVSteamCloudFile *> *remoteByName = [NSMutableDictionary dictionary];
                     NSUInteger essTotal = 0;
                     for (FNVSteamCloudFile *f in remoteAll) {
@@ -953,15 +1035,26 @@ static NSString *HTTPMethodName(int32_t code) {
                     NSArray<NSURL *> *localItems = [fm contentsOfDirectoryAtURL:localDir
                                                      includingPropertiesForKeys:@[NSURLContentModificationDateKey, NSURLFileSizeKey]
                                                                         options:NSDirectoryEnumerationSkipsSubdirectoryDescendants
-                                                                          error:NULL];
+                                                                          error:&stepErr];
+                    if (!localItems) report.error = stepErr ?: CloudErr(44, @"Cannot inspect local saves.");
                     NSMutableArray<FNVSteamCloudLocalFile *> *localFiles = [NSMutableArray array];
                     NSMutableDictionary<NSString *, FNVSteamCloudLocalFile *> *localByName = [NSMutableDictionary dictionary];
                     for (NSURL *u in localItems) {
                         if (!IsEssFile(u.lastPathComponent)) continue;
+                        struct stat st;
+                        if (lstat(u.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode) ||
+                            localByName[u.lastPathComponent.lowercaseString]) {
+                            report.error = CloudErr(45, @"Duplicate or non-regular local save. Check the Saves folder.");
+                            break;
+                        }
                         FNVSteamCloudLocalFile *lf = [FNVSteamCloudLocalFile new];
                         lf.basename = u.lastPathComponent;
                         lf.fileURL = u;
                         lf.sha1 = ComputeFileSHA1(u);
+                        if (!lf.sha1) {
+                            report.error = CloudErr(46, @"Cannot read the local save. Please sync again.");
+                            break;
+                        }
                         NSDate *lDate = nil;
                         [u getResourceValue:&lDate forKey:NSURLContentModificationDateKey error:NULL];
                         lf.timestamp = lDate ? (uint64_t)MAX(0.0, lDate.timeIntervalSince1970) : 0;
@@ -976,8 +1069,8 @@ static NSString *HTTPMethodName(int32_t code) {
                     NSMutableArray<FNVSteamCloudFile *> *finalDownloads = [plan.downloads mutableCopy];
                     NSMutableArray<NSDictionary *> *finalUploads = [plan.uploads mutableCopy];
 
-                    BOOL proceed = YES;
-                    if (plan.conflicts.count > 0) {
+                    BOOL proceed = !report.error;
+                    if (proceed && plan.conflicts.count > 0) {
                         report.hadConflict = YES;
                         if (!allowPrompt || !conflictHandler) {
                             proceed = NO;
@@ -1045,11 +1138,16 @@ static NSString *HTTPMethodName(int32_t code) {
                         NSData *encKeyCache = nil;
                         for (FNVSteamCloudFile *cf in finalDownloads) {
                             @autoreleasepool {
+                                if (self.gameRunning) {
+                                    if (!report.error) report.error = CloudErr(36, @"Save downloads deferred until the next launcher sync.");
+                                    break;
+                                }
                                 NSError *dlErr = nil;
-                                if ([self downloadCloudFile:cf client:client localDirURL:localDir encKeyCache:&encKeyCache error:&dlErr]) {
+                                if ([self downloadCloudFile:cf client:client localDirURL:localDir
+                                                   planned:localByName[cf.basename.lowercaseString]
+                                               encKeyCache:&encKeyCache error:&dlErr]) {
                                     report.downloadedCount++;
-                                    NSURL *dst = [localDir URLByAppendingPathComponent:cf.basename];
-                                    NSString *hex = SHA1HexString(ComputeFileSHA1(dst));
+                                    NSString *hex = SHA1HexString(cf.sha1);
                                     if (hex) baseline[cf.basename.lowercaseString] = hex;
                                 } else if (!report.error) {
                                     report.error = dlErr;
@@ -1085,18 +1183,18 @@ static NSString *HTTPMethodName(int32_t code) {
                                 if (!report.error) report.error = batchErr ?: CloudErr(35, @"BeginAppUploadBatch failed");
                             } else {
                                 BOOL allOK = YES;
+                                NSMutableDictionary *pendingHashes = [NSMutableDictionary dictionary];
                                 for (NSDictionary *item in finalUploads) {
                                     @autoreleasepool {
                                         FNVSteamCloudLocalFile *lf = item[@"local"];
                                         NSError *upErr = nil;
-                                        if ([self uploadLocalFileURL:lf.fileURL
+                                        if ([self uploadLocalFile:lf
                                                            cloudPath:item[@"cloudPath"]
                                                              batchID:batchID
                                                               client:client
                                                                error:&upErr]) {
-                                            report.uploadedCount++;
                                             NSString *hex = SHA1HexString(lf.sha1);
-                                            if (hex) baseline[lf.basename.lowercaseString] = hex;
+                                            if (hex) pendingHashes[lf.basename.lowercaseString] = hex;
                                         } else {
                                             allOK = NO;
                                             if (!report.error) report.error = upErr;
@@ -1110,7 +1208,14 @@ static NSString *HTTPMethodName(int32_t code) {
                                 fnv_pb_write_varint(&doneEnc, 3, allOK ? 1 : 2);
                                 NSData *doneBody = [NSData dataWithBytes:doneEnc.buf length:doneEnc.len];
                                 fnv_pb_free(&doneEnc);
-                                [self callClient:client method:@"Cloud.CompleteAppUploadBatchBlocking#1" body:doneBody timeout:20.0 error:NULL];
+                                NSData *receipt = [self callClient:client method:@"Cloud.CompleteAppUploadBatchBlocking#1"
+                                                              body:doneBody timeout:20.0 error:&batchErr];
+                                if (allOK && receipt) {
+                                    [baseline addEntriesFromDictionary:pendingHashes];
+                                    report.uploadedCount += pendingHashes.count;
+                                } else if (!report.error) {
+                                    report.error = batchErr ?: CloudErr(47, @"Steam did not confirm the save upload batch.");
+                                }
                             }
                         }
 

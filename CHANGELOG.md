@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased — iOS stability
+
+This work retains the 0.4.0.1 development identifier. Xcode host and Catalyst checks passed. Gameplay and device measurements are pending. See the [Russian audit and test plan](docs/IOS-STABILITY-RU.md).
+
+### Launcher and saves
+
+- Separate setup scrolling from the right-hand ready menu. Add Game Files, Save Manager, Performance, Support and About. Keep the existing artwork, Steam setup and cache preparation.
+- Recheck the executable before starting the game. Ignore stale authentication completions, inspect standard ESM and BSA headers on demand and stop launch on incomplete mod mounts.
+- Add LE save import, export, backup and restore with collision-safe names. Check the header and thumbnail bounds. Publish matching SKSE companions before the ESS and preserve existing saves.
+- Rotate a backup of the latest valid save at Play. Preserve a local snapshot before a Cloud replacement, check downloaded content and recheck local revisions. Defer incoming replacements while the game runs and require confirmation of upload batches before updating the sync baseline.
+
+### Controls and rendering
+
+- Rebase a camera drag when touch ownership changes. Release cancelled sprint and held keys, stop the display link on detach and keep stick axes from the same input source. Queue repeated text and map shifted printable ASCII.
+- Store Battery and Performance presentation limits. Publish upscaling, anti-aliasing and the FPS limit together. Respect thermal and power constraints, handle missing FXAA output and avoid stale SMAA state.
+- Validate game preset values before writing preferences, keep the original file if backup fails and display the highest preset as Ultra.
+
+### Mods and host
+
+- Adapt the compact organizer layout from Arefaris/skyrim-ios d0a5be7. Preserve plugin enablement and order, prepare INIs before synchronization and recover configuration from backups.
+- Resolve FOMOD file priority before extraction. Reject truncated archives and incomplete mounts, validate staged SKSE replacements and avoid allocating a new buffer for each VFS lookup.
+- Pin files and waitable objects during operations and separate the lifetimes of handles to the same named object. Propagate partial write and flush failures. Protect file and INI replacements.
+- Check guest allocation arithmetic and the reservation limit. Keep the previous allocation when a resize fails. Validate mapped image bounds before exposing context reads to the overlay.
+
+### Builds and tests
+
+- Select the translation cache by executable digest. Validate PE32 and translation inputs, include dependencies in object caching and check the staged IPA before replacing the output. Check Catalyst signing and package the upstream host license.
+- Extend portable regression fixtures and Apple-only integration tests. Keep all existing workflows manual. No game files or new plugin pack are distributed.
+- Add manual Codemagic workflows for public host checks, audio dependencies and private game builds. Verify input and output digests, the translation tools, required SKSE hooks and the source revision. Export only a checked IPA and a sanitized receipt.
+- Build pinned iPhoneOS FFmpeg libraries for xWMA and include their notices in the app.
+
 ## 0.4.0.1 — Launcher Visual Foundation
 
 - Separate the ready-state launcher from the installation and Steam setup UI. Use a right-aligned native text menu with Play, Settings, Mods and Support, with minimum touch target sizes and press feedback.
