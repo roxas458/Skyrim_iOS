@@ -105,7 +105,8 @@ FOUNDATION_EXPORT FNVTES4PluginInfo * _Nullable FNVParseTES4PluginAtPath(NSStrin
 - (void)syncPluginsTxtAndIni;
 
 /// Configures host C VFS (mod_vfs.c) with all enabled mods & plugin mtime order before launching TESV.exe.
-- (void)applyToVFS;
+/// Returns NO if an enabled overlay cannot be built. Do not start the guest in this case.
+- (BOOL)applyToVFS;
 
 /// Returns YES if an enabled mod (or Data/Scripts/) currently provides Scripts/SKSE.pex.
 - (BOOL)hasSKSEScriptsInstalled;

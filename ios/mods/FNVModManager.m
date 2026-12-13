@@ -879,43 +879,42 @@ static NSString *SanitizedFolderComponent(NSString *name) {
     }
 }
 
-- (void)applyToVFS {
-    if (!self.gameRoot) {
-        mod_vfs_reset();
-        return;
-    }
-
+- (BOOL)applyToVFS {
+    mod_vfs_reset();
+    if (!self.gameRoot) return NO;
     NSMutableArray<NSString *> *modPaths = [NSMutableArray array];
     for (FNVModEntry *m in self.mutableMods) {
-        if (m.enabled) {
-            [modPaths addObject:[self modFolderURLForEntry:m].path];
-        }
+        if (m.enabled) [modPaths addObject:[self modFolderURLForEntry:m].path];
     }
-
-    if (modPaths.count == 0) {
-        mod_vfs_configure(self.gameRoot.fileSystemRepresentation, NULL, 0);
-        return;
-    }
+    if (!modPaths.count) return YES;
 
     const char **cDirs = calloc(modPaths.count, sizeof(char *));
+    if (!cDirs) return NO;
     for (NSUInteger i = 0; i < modPaths.count; i++) {
         cDirs[i] = modPaths[i].fileSystemRepresentation;
     }
-    mod_vfs_configure(self.gameRoot.fileSystemRepresentation, cDirs, modPaths.count);
+    BOOL mounted = mod_vfs_configure(self.gameRoot.fileSystemRepresentation, cDirs, modPaths.count);
     free(cDirs);
-
-    NSMutableArray<NSString *> *enabledPlugins = [NSMutableArray array];
-    for (FNVPluginEntry *pe in self.mutablePlugins) {
-        if (pe.enabled) [enabledPlugins addObject:pe.filename];
+    if (!mounted) {
+        fprintf(stderr, "[mods] Failed to index enabled mods. Check storage and installed folders.\n");
+        return NO;
     }
-    if (enabledPlugins.count > 0) {
-        const char **cPlugins = calloc(enabledPlugins.count, sizeof(char *));
-        for (NSUInteger i = 0; i < enabledPlugins.count; i++) {
-            cPlugins[i] = enabledPlugins[i].UTF8String;
+
+    NSUInteger count = self.enabledPluginCount;
+    if (count) {
+        const char **cPlugins = calloc(count, sizeof(char *));
+        if (!cPlugins) {
+            mod_vfs_reset();
+            return NO;
         }
-        mod_vfs_set_plugin_order(cPlugins, enabledPlugins.count);
+        NSUInteger idx = 0;
+        for (FNVPluginEntry *pe in self.mutablePlugins) {
+            if (pe.enabled) cPlugins[idx++] = pe.filename.UTF8String;
+        }
+        mod_vfs_set_plugin_order(cPlugins, idx);
         free(cPlugins);
     }
+    return YES;
 }
 
 static BOOL DirectoryHasSKSEScriptPex(NSURL *dataRootURL) {
