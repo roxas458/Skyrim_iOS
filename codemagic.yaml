@@ -18,3 +18,17 @@ workflows:
     artifacts:
       - build/apple-checks/*.log
       - build/apple-checks/probe-validation.json
+
+  ios-audio:
+    name: iPhoneOS audio and host
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+    scripts:
+      - name: Verify the native audio dependencies and compile the iOS host
+        script: |
+          set -eu
+          python3 tools/fetch_codecs.py ios --out deps/codecs-ios/prefix
+          bash scripts/build-ffmpeg-ios.sh
+          python3 tools/build_ios.py host-check --jobs 4 --codec-prefix deps/codecs-ios/prefix --ffmpeg-prefix deps/ffmpeg-ios
