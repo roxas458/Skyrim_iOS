@@ -21,6 +21,8 @@ int fnv_pad_connected(void) { return 0; }
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d  ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+#import "ios_saves_test.h"
+
 static void Wr16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v & 0xFFu);
     p[1] = (uint8_t)((v >> 8) & 0xFFu);
@@ -513,6 +515,14 @@ static NSString *SHA256Hex(NSData *data) {
     return s;
 }
 
+static void WaitForInspection(FNVLauncherViewController *vc) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while ([[vc valueForKey:@"checkingFiles"] boolValue] && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    CHECK(![[vc valueForKey:@"checkingFiles"] boolValue], "File inspection timed out");
+}
+
 static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *gameRoot = [NSURL fileURLWithPath:[fixtureDir stringByAppendingPathComponent:@"skyrim_root"] isDirectory:YES];
@@ -533,6 +543,7 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
                                             prepareCallback:nil
                                                playCallback:^{}];
     [missingVC loadViewIfNeeded];
+    WaitForInspection(missingVC);
     missingVC.view.frame = CGRectMake(0, 0, 1024, 768);
     [missingVC.view layoutIfNeeded];
     CHECK(missingVC.gameState == FNVLauncherGameStateMissingGame, "missingVC state mismatch");
@@ -646,6 +657,9 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
                                             prepareCallback:^(NSURL *r) { (void)r; prepared = YES; }
                                                playCallback:^{ played = YES; }];
     [readyVC loadViewIfNeeded];
+    [readyVC.playButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    CHECK(!played, "Play during inspection");
+    WaitForInspection(readyVC);
     readyVC.view.frame = CGRectMake(0, 0, 1024, 768);
     [readyVC.view layoutIfNeeded];
     CHECK(readyVC.gameState == FNVLauncherGameStateReady && prepared, "readyVC did not prepare");
@@ -665,7 +679,15 @@ static void TestLauncherInspectionAndUI(NSString *fixtureDir) {
     UIScrollView *menu=[readyVC valueForKey:@"readyMenuScroll"];
     UIButton *support=[readyVC valueForKey:@"supportButton"];
     CHECK(menu && !menu.hidden && support && !support.hidden, "ready menu/support unavailable");
-    for(NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(844,390)],[NSValue valueWithCGSize:CGSizeMake(852,393)],[NSValue valueWithCGSize:CGSizeMake(1194,834)]]){
+    UIStackView *stack = [readyVC valueForKey:@"menuStack"];
+    NSArray *labels = @[@"Play", @"Settings", @"Game Files", @"Save Manager", @"Mod Manager", @"Performance", @"Support", @"About"];
+    CHECK(stack.arrangedSubviews.count == labels.count + 1, "Missing a launcher row");
+    for (NSUInteger i = 0; i < MIN(stack.arrangedSubviews.count, labels.count); i++) {
+        UIButton *button = (UIButton *)stack.arrangedSubviews[i];
+        CHECK([button isKindOfClass:UIButton.class] && [button.accessibilityLabel isEqual:labels[i]] &&
+              [button actionsForTarget:readyVC forControlEvent:UIControlEventTouchUpInside].count, "Missing menu action %lu", (unsigned long)i);
+    }
+    for(NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(667,375)],[NSValue valueWithCGSize:CGSizeMake(844,390)],[NSValue valueWithCGSize:CGSizeMake(852,393)],[NSValue valueWithCGSize:CGSizeMake(1194,834)]]){
         CGSize b=size.CGSizeValue;
         readyVC.view.frame=(CGRect){CGPointZero,b};
         [readyVC.view setNeedsLayout];[readyVC.view layoutIfNeeded];
@@ -1115,6 +1137,7 @@ int main(int argc, char **argv) {
         TestSteamStubUnpacker(fixtureDir);
         TestLauncherInspectionAndUI(fixtureDir);
         TestSteamCloudSelectionAndProto();
+        TestSaveManager();
         TestShaderPrewarm(fixtureDir);
         TestSteamCredentialAuthCryptoAndProto();
     }
